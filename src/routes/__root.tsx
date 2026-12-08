@@ -12,6 +12,7 @@ import * as React from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import { DefaultCatchBoundary } from "~/components/DefaultCatchBoundary";
 import { NotFound } from "~/components/NotFound";
+import { CatalogSyncButton } from "~/components/CatalogSyncButton";
 import appCss from "~/styles/app.css?url";
 
 export const Route = createRootRouteWithContext<{
@@ -76,7 +77,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <HeadContent />
       </head>
       <body>
-        <div className="p-2 flex gap-4 text-lg border-b">
+        <div className="px-4 py-2 flex items-center justify-between gap-4 text-lg border-b">
           <Link
             to="/"
             activeProps={{
@@ -86,6 +87,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
           >
             Hold My Cards
           </Link>
+          <CatalogSyncButton />
         </div>
         <hr />
         {children}

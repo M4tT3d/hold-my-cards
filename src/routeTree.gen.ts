@@ -10,11 +10,17 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ApiCatalogSyncRouteImport } from './routes/api/catalog.sync'
 import { Route as ApiImgSplatRouteImport } from './routes/api/img.$'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCatalogSyncRoute = ApiCatalogSyncRouteImport.update({
+  id: '/api/catalog/sync',
+  path: '/api/catalog/sync',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiImgSplatRoute = ApiImgSplatRouteImport.update({
@@ -25,27 +31,31 @@ const ApiImgSplatRoute = ApiImgSplatRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/api/catalog/sync': typeof ApiCatalogSyncRoute
   '/api/img/$': typeof ApiImgSplatRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/api/catalog/sync': typeof ApiCatalogSyncRoute
   '/api/img/$': typeof ApiImgSplatRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/api/catalog/sync': typeof ApiCatalogSyncRoute
   '/api/img/$': typeof ApiImgSplatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/api/img/$'
+  fullPaths: '/' | '/api/catalog/sync' | '/api/img/$'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/api/img/$'
-  id: '__root__' | '/' | '/api/img/$'
+  to: '/' | '/api/catalog/sync' | '/api/img/$'
+  id: '__root__' | '/' | '/api/catalog/sync' | '/api/img/$'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ApiCatalogSyncRoute: typeof ApiCatalogSyncRoute
   ApiImgSplatRoute: typeof ApiImgSplatRoute
 }
 
@@ -56,6 +66,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/catalog/sync': {
+      id: '/api/catalog/sync'
+      path: '/api/catalog/sync'
+      fullPath: '/api/catalog/sync'
+      preLoaderRoute: typeof ApiCatalogSyncRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/img/$': {
@@ -70,6 +87,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ApiCatalogSyncRoute: ApiCatalogSyncRoute,
   ApiImgSplatRoute: ApiImgSplatRoute,
 }
 export const routeTree = rootRouteImport
