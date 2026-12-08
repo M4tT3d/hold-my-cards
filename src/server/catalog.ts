@@ -1,91 +1,94 @@
-import { sql } from 'drizzle-orm'
-import { db } from '~/db'
-import { ctBlueprints, games } from '~/db/schema'
-import { cardTraderFetch } from './cardtrader'
+import { sql } from "drizzle-orm";
+import { db } from "~/db";
+import { ctBlueprints, games } from "~/db/schema";
+import { cardTraderFetch } from "./cardtrader";
 
 interface CtGame {
-  id: number
-  name: string
+  id: number;
+  name: string;
 }
 
 interface CtCategory {
-  id: number
-  name: string
-  game_id: number
+  id: number;
+  name: string;
+  game_id: number;
 }
 
 interface CtExpansion {
-  id: number
-  game_id: number
-  code: string
-  name: string
+  id: number;
+  game_id: number;
+  code: string;
+  name: string;
 }
 
 interface CtBlueprint {
-  id: number
-  name: string
-  game_id: number
-  category_id: number
-  expansion_id: number
-  image_url?: string | null
-  fixed_properties?: Record<string, unknown> | null
+  id: number;
+  name: string;
+  game_id: number;
+  version: string | null;
+  category_id: number;
+  expansion_id: number;
+  image_url?: string | null;
+  fixed_properties?: Record<string, unknown> | null;
 }
 
 export interface CatalogSyncProgress {
-  expansionIndex: number
-  totalExpansions: number
-  expansionCode: string
-  blueprintsUpserted: number
+  expansionIndex: number;
+  totalExpansions: number;
+  expansionCode: string;
+  blueprintsUpserted: number;
 }
 
 export interface CatalogSyncResult {
-  gameId: number
-  gameName: string
-  categoryId: number
-  expansionsProcessed: number
-  blueprintsUpserted: number
-  durationMs: number
+  gameId: number;
+  gameName: string;
+  categoryId: number;
+  expansionsProcessed: number;
+  blueprintsUpserted: number;
+  durationMs: number;
 }
 
-const UPSERT_CHUNK_SIZE = 500
+const UPSERT_CHUNK_SIZE = 500;
 
 function pickStringProperty(
   props: Record<string, unknown> | null | undefined,
   keys: string[],
 ): string {
-  if (!props) return ''
+  if (!props) return "";
   for (const key of keys) {
-    const val = props[key]
-    if (typeof val === 'string' && val.trim().length > 0) {
-      return val.trim()
+    const val = props[key];
+    if (typeof val === "string" && val.trim().length > 0) {
+      return val.trim();
     }
-    if (typeof val === 'number') {
-      return String(val)
+    if (typeof val === "number") {
+      return String(val);
     }
   }
-  return ''
+  return "";
 }
 
 async function fetchArray<T>(path: string): Promise<T[]> {
-  const payload = await cardTraderFetch<T[] | { array: T[] }>(path)
-  return Array.isArray(payload) ? payload : payload.array
+  const payload = await cardTraderFetch<T[] | { array: T[] }>(path);
+  return Array.isArray(payload) ? payload : payload.array;
 }
 
 export async function syncCardTraderCatalog(options?: {
-  onProgress?: (progress: CatalogSyncProgress) => void
+  onProgress?: (progress: CatalogSyncProgress) => void;
 }): Promise<CatalogSyncResult> {
-  const startedAt = Date.now()
+  const startedAt = Date.now();
 
-  const allGames = await fetchArray<CtGame>('/games')
-  const ygoGame =
-    allGames.find((g) => g.name.toLowerCase() === 'yu-gi-oh!') ??
-    allGames.find((g) => {
-      const lower = g.name.toLowerCase()
-      return lower.includes('yu-gi-oh') || lower.includes('yugioh')
-    })
+  const allGames = await fetchArray<CtGame>("/games");
+  const ygoGame = allGames.find(({ name }) => {
+    const lower = name.toLowerCase();
+    return (
+      lower === "yu-gi-oh!" ||
+      lower.includes("yu-gi-oh") ||
+      lower.includes("yugioh")
+    );
+  });
 
   if (!ygoGame) {
-    throw new Error('Could not find Yu-Gi-Oh! in CardTrader /games response')
+    throw new Error("Could not find Yu-Gi-Oh! in CardTrader /games response");
   }
 
   await db
@@ -94,40 +97,37 @@ export async function syncCardTraderCatalog(options?: {
     .onConflictDoUpdate({
       target: games.id,
       set: { name: ygoGame.name },
-    })
+    });
 
   const categories = await fetchArray<CtCategory>(
     `/categories?game_id=${ygoGame.id}`,
-  )
-  const singleCardsCategory =
-    categories.find((c) => {
-      const lower = c.name.toLowerCase()
-      return (
-        c.game_id === ygoGame.id &&
-        (lower === 'single cards' || lower === 'yu-gi-oh! singles')
-      )
-    }) ??
-    categories.find(
-      (c) =>
-        c.game_id === ygoGame.id && c.name.toLowerCase().includes('single'),
-    )
+  );
+  const singleCardsCategory = categories.find((c) => {
+    const lower = c.name.toLowerCase();
+    return (
+      c.game_id === ygoGame.id &&
+      (lower === "single cards" ||
+        lower === "yu-gi-oh! singles" ||
+        lower.includes("single"))
+    );
+  });
 
   if (!singleCardsCategory) {
     throw new Error(
       `Could not find Single Cards category for game ${ygoGame.id}`,
-    )
+    );
   }
 
-  const allExpansions = await fetchArray<CtExpansion>('/expansions')
-  const ygoExpansions = allExpansions.filter((e) => e.game_id === ygoGame.id)
+  const allExpansions = await fetchArray<CtExpansion>("/expansions");
+  const ygoExpansions = allExpansions.filter((e) => e.game_id === ygoGame.id);
 
-  let blueprintsUpserted = 0
+  let blueprintsUpserted = 0;
 
   for (let i = 0; i < ygoExpansions.length; i++) {
-    const expansion = ygoExpansions[i]
+    const expansion = ygoExpansions[i];
     const exported = await fetchArray<CtBlueprint>(
       `/blueprints/export?expansion_id=${expansion.id}`,
-    )
+    );
 
     const singleCardRows = exported
       .filter(
@@ -142,18 +142,23 @@ export async function syncCardTraderCatalog(options?: {
         expansionCode: expansion.code,
         expansionName: expansion.name,
         name: bp.name,
+        version: bp.version,
         collectorNumber: pickStringProperty(bp.fixed_properties, [
-          'collector_number',
+          "collector_number",
         ]),
         rarity: pickStringProperty(bp.fixed_properties, [
-          'yugioh_rarity',
-          'rarity',
+          "yugioh_rarity",
+          "rarity",
         ]),
         imageUrl: bp.image_url ?? null,
-      }))
+      }));
 
-    for (let offset = 0; offset < singleCardRows.length; offset += UPSERT_CHUNK_SIZE) {
-      const chunk = singleCardRows.slice(offset, offset + UPSERT_CHUNK_SIZE)
+    for (
+      let offset = 0;
+      offset < singleCardRows.length;
+      offset += UPSERT_CHUNK_SIZE
+    ) {
+      const chunk = singleCardRows.slice(offset, offset + UPSERT_CHUNK_SIZE);
       await db
         .insert(ctBlueprints)
         .values(chunk)
@@ -169,16 +174,16 @@ export async function syncCardTraderCatalog(options?: {
             rarity: sql`excluded.rarity`,
             imageUrl: sql`excluded.image_url`,
           },
-        })
+        });
     }
 
-    blueprintsUpserted += singleCardRows.length
+    blueprintsUpserted += singleCardRows.length;
     options?.onProgress?.({
       expansionIndex: i + 1,
       totalExpansions: ygoExpansions.length,
       expansionCode: expansion.code,
       blueprintsUpserted,
-    })
+    });
   }
 
   return {
@@ -188,5 +193,5 @@ export async function syncCardTraderCatalog(options?: {
     expansionsProcessed: ygoExpansions.length,
     blueprintsUpserted,
     durationMs: Date.now() - startedAt,
-  }
+  };
 }
