@@ -1,6 +1,4 @@
-import crypto from "node:crypto";
-import { and, asc, desc, eq, ilike, isNull, ne, or, sql } from "drizzle-orm";
-import sharp from "sharp";
+import { and, asc, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import { db } from "~/db";
 import {
   CARD_CONDITIONS,
@@ -10,24 +8,19 @@ import {
   games,
   type CardCondition,
 } from "~/db/schema";
-import { cardKey, deleteObject, imageProxyUrl, uploadObject } from "~/lib/s3";
+import { imageProxyUrl } from "~/lib/s3";
+import { findBlueprintById } from "./blueprints";
+import { deleteS3Keys, encodeCardWebp, uploadCardScanPair } from "./media";
+import {
+  DEFAULT_GAME_ID,
+  DEFAULT_GAME_NAME,
+  DEFAULT_LANGUAGE,
+} from "~/lib/contants";
 
-export const DEFAULT_GAME_ID = 4;
-export const DEFAULT_GAME_NAME = "Yu-Gi-Oh!";
+export type { BlueprintSearchResult } from "./blueprints";
+export { searchBlueprints } from "./blueprints";
+
 export const DEFAULT_CONDITION: CardCondition = "Near Mint";
-export const DEFAULT_LANGUAGE = "it";
-
-export interface BlueprintSearchResult {
-  id: number;
-  gameId: number;
-  expansionId: number;
-  expansionCode: string;
-  expansionName: string;
-  nameEn: string;
-  collectorNumber: string;
-  rarity: string;
-  imageUrl: string | null;
-}
 
 export interface UpsertCardCopyInput {
   blueprintId?: number | null;
@@ -84,6 +77,21 @@ export interface CardDetail {
   copies: CardCopyDetail[];
 }
 
+export interface ListCardsFilters {
+  q?: string;
+  rarity?: string;
+  language?: string;
+  condition?: string;
+  sort?: "name" | "quantity" | "value";
+}
+
+export interface UpdateCardCopyInput {
+  quantity?: number;
+  condition?: string;
+  language?: string;
+  blueprintId?: number | null;
+}
+
 export function normalizeCondition(value?: string | null): CardCondition {
   const trimmed = value?.trim();
   if (trimmed && (CARD_CONDITIONS as readonly string[]).includes(trimmed)) {
@@ -95,53 +103,6 @@ export function normalizeCondition(value?: string | null): CardCondition {
 export function normalizeLanguage(value?: string | null): string {
   const trimmed = value?.trim().toLowerCase();
   return trimmed && trimmed.length > 0 ? trimmed : DEFAULT_LANGUAGE;
-}
-
-export async function encodeCardWebp(buffer: Buffer): Promise<Buffer> {
-  return sharp(buffer)
-    .rotate()
-    .resize({
-      width: 1000,
-      height: 1000,
-      fit: "inside",
-      withoutEnlargement: true,
-    })
-    .webp({ quality: 82 })
-    .toBuffer();
-}
-
-export async function searchBlueprints(
-  query: string,
-  limit = 25,
-): Promise<BlueprintSearchResult[]> {
-  const q = query.trim();
-  if (!q) return [];
-  const pattern = `%${q}%`;
-
-  return db
-    .select({
-      id: ctBlueprints.id,
-      gameId: ctBlueprints.gameId,
-      expansionId: ctBlueprints.expansionId,
-      expansionCode: ctBlueprints.expansionCode,
-      expansionName: ctBlueprints.expansionName,
-      nameEn: ctBlueprints.nameEn,
-      collectorNumber: ctBlueprints.collectorNumber,
-      rarity: ctBlueprints.rarity,
-      imageUrl: ctBlueprints.imageUrl,
-      localizedNames: ctBlueprints.localizedNames,
-    })
-    .from(ctBlueprints)
-    .where(
-      or(
-        ilike(ctBlueprints.nameEn, pattern),
-        sql`${ctBlueprints.localizedNames}::text ILIKE ${pattern}`,
-        ilike(ctBlueprints.collectorNumber, pattern),
-        ilike(ctBlueprints.expansionCode, pattern),
-      ),
-    )
-    .orderBy(asc(ctBlueprints.nameEn), asc(ctBlueprints.expansionCode))
-    .limit(Math.min(Math.max(limit, 1), 50));
 }
 
 function buildCardCopyMatchWhere(params: {
@@ -174,32 +135,44 @@ function buildCardCopyMatchWhere(params: {
     : base;
 }
 
+async function upsertCardRow(
+  executor: Pick<typeof db, "insert">,
+  gameId: number,
+  name: string,
+) {
+  const [card] = await executor
+    .insert(cards)
+    .values({ gameId, name })
+    .onConflictDoUpdate({
+      target: [cards.gameId, cards.name],
+      set: { name: sql`excluded.name` },
+    })
+    .returning();
+  return card;
+}
+
+async function deleteOrphanCardIfEmpty(cardId: number) {
+  const [remaining] = await db
+    .select({ id: cardCopies.id })
+    .from(cardCopies)
+    .where(eq(cardCopies.cardId, cardId))
+    .limit(1);
+  if (!remaining) {
+    await db.delete(cards).where(eq(cards.id, cardId));
+  }
+}
+
 export async function upsertCardCopy(input: UpsertCardCopyInput) {
   const condition = normalizeCondition(input.condition);
   const language = normalizeLanguage(input.language);
   const quantity = Math.max(1, Math.floor(input.quantity ?? 1));
 
-  let blueprint: BlueprintSearchResult | null = null;
-  if (input.blueprintId != null) {
-    const [found] = await db
-      .select({
-        id: ctBlueprints.id,
-        gameId: ctBlueprints.gameId,
-        expansionId: ctBlueprints.expansionId,
-        expansionCode: ctBlueprints.expansionCode,
-        expansionName: ctBlueprints.expansionName,
-        nameEn: ctBlueprints.nameEn,
-        collectorNumber: ctBlueprints.collectorNumber,
-        rarity: ctBlueprints.rarity,
-        imageUrl: ctBlueprints.imageUrl,
-      })
-      .from(ctBlueprints)
-      .where(eq(ctBlueprints.id, input.blueprintId))
-      .limit(1);
-    if (!found) {
-      throw new Error(`Blueprint ${input.blueprintId} not found`);
-    }
-    blueprint = found;
+  const blueprint =
+    input.blueprintId != null
+      ? await findBlueprintById(input.blueprintId)
+      : null;
+  if (input.blueprintId != null && !blueprint) {
+    throw new Error(`Blueprint ${input.blueprintId} not found`);
   }
 
   const gameId = blueprint?.gameId ?? DEFAULT_GAME_ID;
@@ -211,18 +184,14 @@ export async function upsertCardCopy(input: UpsertCardCopyInput) {
   ).trim();
   const rarity = (blueprint?.rarity ?? input.rarity ?? "").trim() || "Common";
 
-  if (!cardName) {
-    throw new Error("Card name is required");
-  }
+  if (!cardName) throw new Error("Card name is required");
   if (!blueprint && !setNumber) {
     throw new Error("Set number is required for freeform entries");
   }
 
   const [frontWebp, backWebp] = await Promise.all([
-    input.frontBuffer
-      ? encodeCardWebp(input.frontBuffer)
-      : Promise.resolve(null),
-    input.backBuffer ? encodeCardWebp(input.backBuffer) : Promise.resolve(null),
+    input.frontBuffer ? encodeCardWebp(input.frontBuffer) : null,
+    input.backBuffer ? encodeCardWebp(input.backBuffer) : null,
   ]);
 
   const uploadedKeys: string[] = [];
@@ -235,29 +204,9 @@ export async function upsertCardCopy(input: UpsertCardCopyInput) {
         .values({ id: gameId, name: DEFAULT_GAME_NAME })
         .onConflictDoNothing({ target: games.id });
 
-      const [card] = await tx
-        .insert(cards)
-        .values({ gameId, name: cardName })
-        .onConflictDoUpdate({
-          target: [cards.gameId, cards.name],
-          set: { name: sql`excluded.name` },
-        })
-        .returning();
-
-      const scanUuid = crypto.randomUUID();
-      let newFrontKey: string | null = null;
-      let newBackKey: string | null = null;
-
-      if (frontWebp) {
-        newFrontKey = cardKey(card.id, scanUuid, "front");
-        await uploadObject(newFrontKey, frontWebp);
-        uploadedKeys.push(newFrontKey);
-      }
-      if (backWebp) {
-        newBackKey = cardKey(card.id, scanUuid, "back");
-        await uploadObject(newBackKey, backWebp);
-        uploadedKeys.push(newBackKey);
-      }
+      const card = await upsertCardRow(tx, gameId, cardName);
+      const scans = await uploadCardScanPair(card.id, frontWebp, backWebp);
+      uploadedKeys.push(...scans.uploadedKeys);
 
       const [existing] = await tx
         .select()
@@ -275,19 +224,15 @@ export async function upsertCardCopy(input: UpsertCardCopyInput) {
         .limit(1);
 
       if (existing) {
-        if (newFrontKey && existing.frontS3Key) {
-          supersededKeys.push(existing.frontS3Key);
-        }
-        if (newBackKey && existing.backS3Key) {
-          supersededKeys.push(existing.backS3Key);
-        }
+        if (scans.frontKey) supersededKeys.push(existing.frontS3Key ?? "");
+        if (scans.backKey) supersededKeys.push(existing.backS3Key ?? "");
 
         const [updated] = await tx
           .update(cardCopies)
           .set({
             quantity: existing.quantity + quantity,
-            frontS3Key: newFrontKey ?? existing.frontS3Key,
-            backS3Key: newBackKey ?? existing.backS3Key,
+            frontS3Key: scans.frontKey ?? existing.frontS3Key,
+            backS3Key: scans.backKey ?? existing.backS3Key,
           })
           .where(eq(cardCopies.id, existing.id))
           .returning();
@@ -305,33 +250,20 @@ export async function upsertCardCopy(input: UpsertCardCopyInput) {
           condition,
           language,
           quantity,
-          frontS3Key: newFrontKey,
-          backS3Key: newBackKey,
+          frontS3Key: scans.frontKey,
+          backS3Key: scans.backKey,
         })
         .returning();
 
       return { card, copy: inserted, merged: false };
     });
 
-    if (supersededKeys.length > 0) {
-      await Promise.allSettled(supersededKeys.map((k) => deleteObject(k)));
-    }
-
+    await deleteS3Keys(supersededKeys);
     return result;
   } catch (err) {
-    if (uploadedKeys.length > 0) {
-      await Promise.allSettled(uploadedKeys.map((k) => deleteObject(k)));
-    }
+    await deleteS3Keys(uploadedKeys);
     throw err;
   }
-}
-
-export interface ListCardsFilters {
-  q?: string;
-  rarity?: string;
-  language?: string;
-  condition?: string;
-  sort?: "name" | "quantity" | "value";
 }
 
 export async function listCards(filters: ListCardsFilters = {}) {
@@ -363,6 +295,10 @@ export async function listCards(filters: ListCardsFilters = {}) {
   const languageFilter = filters.language?.trim().toLowerCase() ?? "";
   const conditionFilter = filters.condition?.trim() ?? "";
 
+  const allRarities = new Set<string>();
+  const allLanguages = new Set<string>();
+  const allConditions = new Set<string>();
+
   const grouped = new Map<
     number,
     {
@@ -382,9 +318,14 @@ export async function listCards(filters: ListCardsFilters = {}) {
   >();
 
   for (const row of rows) {
+    if (row.rarity) allRarities.add(row.rarity);
+    if (row.language) allLanguages.add(row.language);
+    if (row.condition) allConditions.add(row.condition);
+
     if (rarityFilter && row.rarity !== rarityFilter) continue;
-    if (languageFilter && row.language.toLowerCase() !== languageFilter)
+    if (languageFilter && row.language.toLowerCase() !== languageFilter) {
       continue;
+    }
     if (conditionFilter && row.condition !== conditionFilter) continue;
 
     const matchesQuery =
@@ -439,16 +380,6 @@ export async function listCards(filters: ListCardsFilters = {}) {
   }
 
   const summaries: CardSummary[] = [];
-  const allRarities = new Set<string>();
-  const allLanguages = new Set<string>();
-  const allConditions = new Set<string>();
-
-  for (const row of rows) {
-    if (row.rarity) allRarities.add(row.rarity);
-    if (row.language) allLanguages.add(row.language);
-    if (row.condition) allConditions.add(row.condition);
-  }
-
   for (const g of grouped.values()) {
     if (!g.matchedQuery) continue;
     summaries.push({
@@ -557,13 +488,6 @@ export async function getCardDetail(
   };
 }
 
-export interface UpdateCardCopyInput {
-  quantity?: number;
-  condition?: string;
-  language?: string;
-  blueprintId?: number | null;
-}
-
 export async function updateCardCopy(
   copyId: number,
   input: UpdateCardCopyInput,
@@ -574,9 +498,7 @@ export async function updateCardCopy(
     .where(eq(cardCopies.id, copyId))
     .limit(1);
 
-  if (!existing) {
-    return { status: "not_found" as const };
-  }
+  if (!existing) return { status: "not_found" as const };
 
   const nextQuantity =
     input.quantity != null
@@ -603,29 +525,15 @@ export async function updateCardCopy(
       nextBlueprintId = null;
       resetPrice = true;
     } else {
-      const [bp] = await db
-        .select()
-        .from(ctBlueprints)
-        .where(eq(ctBlueprints.id, input.blueprintId))
-        .limit(1);
-      if (!bp) {
-        return { status: "blueprint_not_found" as const };
-      }
-      const [targetCard] = await db
-        .insert(cards)
-        .values({ gameId: bp.gameId, name: bp.nameEn })
-        .onConflictDoUpdate({
-          target: [cards.gameId, cards.name],
-          set: { name: sql`excluded.name` },
-        })
-        .returning();
+      const bp = await findBlueprintById(input.blueprintId);
+      if (!bp) return { status: "blueprint_not_found" as const };
+
+      const targetCard = await upsertCardRow(db, bp.gameId, bp.nameEn);
       nextCardId = targetCard.id;
       nextBlueprintId = bp.id;
       nextSetNumber = `${bp.expansionCode.toUpperCase()}-${bp.collectorNumber}`;
       nextRarity = bp.rarity || existing.rarity;
-      if (bp.id !== existing.blueprintId) {
-        resetPrice = true;
-      }
+      if (bp.id !== existing.blueprintId) resetPrice = true;
     }
   }
 
@@ -645,9 +553,7 @@ export async function updateCardCopy(
     )
     .limit(1);
 
-  if (collision) {
-    return { status: "conflict" as const };
-  }
+  if (collision) return { status: "conflict" as const };
 
   const [updated] = await db
     .update(cardCopies)
@@ -666,14 +572,7 @@ export async function updateCardCopy(
     .returning();
 
   if (nextCardId !== existing.cardId) {
-    const [remaining] = await db
-      .select({ id: cardCopies.id })
-      .from(cardCopies)
-      .where(eq(cardCopies.cardId, existing.cardId))
-      .limit(1);
-    if (!remaining) {
-      await db.delete(cards).where(eq(cards.id, existing.cardId));
-    }
+    await deleteOrphanCardIfEmpty(existing.cardId);
   }
 
   return { status: "ok" as const, copy: updated };
@@ -687,22 +586,7 @@ export async function deleteCardCopy(copyId: number) {
 
   if (!deleted) return null;
 
-  const keysToDelete = [deleted.frontS3Key, deleted.backS3Key].filter(
-    (k): k is string => Boolean(k),
-  );
-  if (keysToDelete.length > 0) {
-    await Promise.allSettled(keysToDelete.map((k) => deleteObject(k)));
-  }
-
-  const [remaining] = await db
-    .select({ id: cardCopies.id })
-    .from(cardCopies)
-    .where(eq(cardCopies.cardId, deleted.cardId))
-    .limit(1);
-
-  if (!remaining) {
-    await db.delete(cards).where(eq(cards.id, deleted.cardId));
-  }
-
+  await deleteS3Keys([deleted.frontS3Key, deleted.backS3Key]);
+  await deleteOrphanCardIfEmpty(deleted.cardId);
   return deleted;
 }

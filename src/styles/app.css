@@ -1,10 +1,12 @@
 /* Hallmark · shape: app screen · genre: editorial · theme: Newsprint (deal 1/3, seed hold-cards-personal-yu-gi-oh-5cc8·9783f878·2026-12-09·r0) · redesign: full
  * nav: archival masthead bar · signature: square-ruled collector card plates & tabular agate ledger · states: loading, empty, error, full
- * axes: light/slab-serif/warm · modes: light+dark · posture: restrained · contrast: pass · v2.0.0 */
-/* Hallmark · pre-emit critique: P5 H5 E4 S5 R4 V5 · weakest: E, existing shadcn components used rounded-xl and transition-all; unified to 0-radius Newsprint tokens and explicit transitions */
+ * axes: light/sans-serif/warm · modes: light+dark · posture: restrained · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R4 V5 · weakest: R, kept Inter Variable per user request while preserving Newsprint rules and palette */
+/* Hallmark · waive 1 · Inter Variable requested explicitly by user for display and body · personal tool readability */
 @import "tailwindcss" source("../");
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@import "@fontsource-variable/inter";
 @import "./tokens.css";
 @import "./base.css";
 

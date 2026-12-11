@@ -65,9 +65,9 @@
   --color-error: oklch(50% 0.19 27);
   --color-success: oklch(46% 0.12 150);
 
-  --font-display: "Zilla Slab", ui-serif, Georgia, serif;
-  --font-body: "Spectral", ui-serif, Georgia, serif;
-  --font-outlier: "Libre Franklin", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-outlier: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
 
   --radius-card: 0px;
   --radius-pill: 0px;

@@ -6,8 +6,9 @@ import {
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { clsx } from "cn";
 import { Alert, AlertDescription } from "~/components/ui/alert";
-import { Button } from "~/components/ui/button";
+import { Button, buttonVariants } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { getAllCards } from "~/lib/api/cards";
 import { formatPriceCents } from "~/lib/card-constants";
@@ -17,12 +18,10 @@ export const Route = createFileRoute("/")({
 });
 
 function HomePage() {
-  const summaryQuery = useQuery({
+  const { data, isLoading, isError, error } = useQuery({
     queryKey: ["cards", "", "", "", "", "name"],
     queryFn: () => getAllCards({ data: { sort: "name" } }),
   });
-
-  const data = summaryQuery.data;
 
   return (
     <main className="container py-8 flex flex-col gap-8">
@@ -36,21 +35,30 @@ function HomePage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button render={<Link to="/cards" />}>
+            <Link
+              to="/cards"
+              className={clsx(
+                "dark:text-black! text-white!",
+                buttonVariants({ variant: "default" }),
+              )}
+            >
               <IconBooks data-icon="inline-start" />
               Open Collection
-            </Button>
-            <Button variant="outline" render={<Link to="/import" />}>
+            </Link>
+            <Link
+              to="/import"
+              className={buttonVariants({ variant: "outline" })}
+            >
               <IconPlus data-icon="inline-start" />
               Add Cards
-            </Button>
+            </Link>
           </div>
         </div>
         <hr className="rule--double mt-2" />
       </section>
 
       <section aria-label="Collection summary">
-        {summaryQuery.isLoading && (
+        {isLoading && (
           <div className="grid grid-cols-1 sm:grid-cols-3 border border-border bg-card">
             <Skeleton className="h-24 w-full" />
             <Skeleton className="h-24 w-full" />
@@ -58,23 +66,27 @@ function HomePage() {
           </div>
         )}
 
-        {summaryQuery.isError && (
+        {isError && (
           <Alert variant="destructive">
             <IconAlertCircle />
-            <AlertDescription>{summaryQuery.error.message}</AlertDescription>
+            <AlertDescription>{error.message}</AlertDescription>
           </Alert>
         )}
 
         {data && (
           <div className="grid grid-cols-1 sm:grid-cols-3 border border-border bg-card divide-y sm:divide-y-0 sm:divide-x divide-border">
             <div className="p-5 flex flex-col gap-1">
-              <span className="text-sm text-muted-foreground">Unique Cards</span>
+              <span className="text-sm text-muted-foreground">
+                Unique Cards
+              </span>
               <span className="num text-3xl font-semibold text-foreground">
                 {data.totalCards.toLocaleString()}
               </span>
             </div>
             <div className="p-5 flex flex-col gap-1">
-              <span className="text-sm text-muted-foreground">Total Copies</span>
+              <span className="text-sm text-muted-foreground">
+                Total Copies
+              </span>
               <span className="num text-3xl font-semibold text-foreground">
                 {data.totalCopies.toLocaleString()}
               </span>
@@ -104,7 +116,7 @@ function HomePage() {
           <div>
             <Link
               to="/cards"
-              className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--color-accent)] underline underline-offset-4 hover:decoration-2"
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-(--color-accent) underline underline-offset-4 hover:decoration-2"
             >
               <span>Go to Collection</span>
               <IconArrowRight className="size-4" aria-hidden="true" />
@@ -123,7 +135,7 @@ function HomePage() {
           <div>
             <Link
               to="/import"
-              className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--color-accent)] underline underline-offset-4 hover:decoration-2"
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-(--color-accent) underline underline-offset-4 hover:decoration-2"
             >
               <span>Go to Import</span>
               <IconArrowRight className="size-4" aria-hidden="true" />

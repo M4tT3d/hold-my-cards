@@ -7,13 +7,12 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { createFileRoute } from "@tanstack/react-router";
+import { useState } from "react";
+import { CardsGrid, CardsLedger } from "~/components/CollectionViews";
 import { ManualCardForm } from "~/components/ManualCardForm";
 import { Alert, AlertDescription } from "~/components/ui/alert";
-import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent } from "~/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -37,6 +36,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
+import { useDebouncedValue } from "~/hooks/use-debounced-value";
 import { getAllCards } from "~/lib/api/cards";
 import { formatPriceCents } from "~/lib/card-constants";
 
@@ -46,20 +46,50 @@ export const Route = createFileRoute("/cards/")({
   component: CardsPage,
 });
 
+function FacetSelect({
+  value,
+  onChange,
+  allLabel,
+  options,
+  formatOption,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  allLabel: string;
+  options: string[];
+  formatOption?: (val: string) => string;
+}) {
+  return (
+    <Select
+      value={value || ALL_VALUE}
+      onValueChange={(val) => onChange(!val || val === ALL_VALUE ? "" : val)}
+    >
+      <SelectTrigger className="w-full bg-background">
+        <SelectValue placeholder={allLabel} />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectGroup>
+          <SelectItem value={ALL_VALUE}>{allLabel}</SelectItem>
+          {options.map((opt) => (
+            <SelectItem key={opt} value={opt}>
+              {formatOption ? formatOption(opt) : opt}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  );
+}
+
 function CardsPage() {
   const [searchInput, setSearchInput] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(searchInput, 200).trim();
   const [rarity, setRarity] = useState("");
   const [language, setLanguage] = useState("");
   const [condition, setCondition] = useState("");
   const [sort, setSort] = useState<"name" | "quantity" | "value">("name");
   const [viewMode, setViewMode] = useState<"grid" | "ledger">("grid");
   const [addOpen, setAddOpen] = useState(false);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearch(searchInput.trim()), 200);
-    return () => clearTimeout(timer);
-  }, [searchInput]);
 
   const cardsQuery = useQuery({
     queryKey: ["cards", debouncedSearch, rarity, language, condition, sort],
@@ -82,7 +112,6 @@ function CardsPage() {
 
   function resetFilters() {
     setSearchInput("");
-    setDebouncedSearch("");
     setRarity("");
     setLanguage("");
     setCondition("");
@@ -176,68 +205,27 @@ function CardsPage() {
             />
           </div>
 
-          <Select
-            value={rarity || ALL_VALUE}
-            onValueChange={(val) =>
-              setRarity(!val || val === ALL_VALUE ? "" : val)
-            }
-          >
-            <SelectTrigger className="w-full bg-background">
-              <SelectValue placeholder="All Rarities" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value={ALL_VALUE}>All Rarities</SelectItem>
-                {data?.facets.rarities.map((r) => (
-                  <SelectItem key={r} value={r}>
-                    {r}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
+          <FacetSelect
+            value={rarity}
+            onChange={setRarity}
+            allLabel="All Rarities"
+            options={data?.facets.rarities ?? []}
+          />
 
-          <Select
-            value={language || ALL_VALUE}
-            onValueChange={(val) =>
-              setLanguage(!val || val === ALL_VALUE ? "" : val)
-            }
-          >
-            <SelectTrigger className="w-full bg-background">
-              <SelectValue placeholder="All Languages" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value={ALL_VALUE}>All Languages</SelectItem>
-                {data?.facets.languages.map((lang) => (
-                  <SelectItem key={lang} value={lang}>
-                    {lang.toUpperCase()}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
+          <FacetSelect
+            value={language}
+            onChange={setLanguage}
+            allLabel="All Languages"
+            options={data?.facets.languages ?? []}
+            formatOption={(lang) => lang.toUpperCase()}
+          />
 
-          <Select
-            value={condition || ALL_VALUE}
-            onValueChange={(val) =>
-              setCondition(!val || val === ALL_VALUE ? "" : val)
-            }
-          >
-            <SelectTrigger className="w-full bg-background">
-              <SelectValue placeholder="All Conditions" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value={ALL_VALUE}>All Conditions</SelectItem>
-                {data?.facets.conditions.map((cond) => (
-                  <SelectItem key={cond} value={cond}>
-                    {cond}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
+          <FacetSelect
+            value={condition}
+            onChange={setCondition}
+            allLabel="All Conditions"
+            options={data?.facets.conditions ?? []}
+          />
 
           <Select
             value={sort}
@@ -245,7 +233,10 @@ function CardsPage() {
               setSort((val as "name" | "quantity" | "value") ?? "name")
             }
           >
-            <SelectTrigger aria-label="Sort cards" className="w-full bg-background">
+            <SelectTrigger
+              aria-label="Sort cards"
+              className="w-full bg-background"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -314,128 +305,11 @@ function CardsPage() {
       )}
 
       {data && data.cards.length > 0 && viewMode === "grid" && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-          {data.cards.map((card, index) => (
-            <Link
-              key={card.id}
-              to="/cards/$cardId"
-              params={{ cardId: String(card.id) }}
-              className="group block no-underline"
-            >
-              <Card className="h-full overflow-hidden py-0 gap-0 transition-[border-color,background-color] duration-[var(--dur-micro)] motion-reduce:transition-none group-hover:border-[var(--color-rule-2)] group-hover:bg-accent/60">
-                <div className="aspect-[3/4] bg-muted border-b border-border flex items-center justify-center overflow-hidden">
-                  {card.thumbnailUrl ? (
-                    <img
-                      src={card.thumbnailUrl}
-                      alt={card.name}
-                      loading={index < 5 ? "eager" : "lazy"}
-                      fetchPriority={index === 0 ? "high" : undefined}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <span className="text-xs text-muted-foreground px-2 text-center">
-                      No scan
-                    </span>
-                  )}
-                </div>
-                <CardContent className="p-3 flex flex-1 flex-col justify-between gap-2.5">
-                  <div className="font-heading font-bold text-sm leading-snug line-clamp-2 text-foreground">
-                    {card.name}
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    <div className="flex flex-wrap gap-1">
-                      {card.rarities.slice(0, 3).map((r) => (
-                        <Badge
-                          key={r}
-                          variant="secondary"
-                          className="text-[11px]"
-                        >
-                          {r}
-                        </Badge>
-                      ))}
-                      {card.rarities.length > 3 && (
-                        <Badge variant="outline" className="text-[11px]">
-                          +{card.rarities.length - 3}
-                        </Badge>
-                      )}
-                    </div>
-                    <div className="flex items-center justify-between border-t border-border pt-2 text-xs text-muted-foreground">
-                      <span className="num">Qty {card.totalQuantity}</span>
-                      <span className="num font-semibold text-foreground">
-                        {formatPriceCents(card.estimatedValueCents)}
-                      </span>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </Link>
-          ))}
-        </div>
+        <CardsGrid cards={data.cards} />
       )}
 
       {data && data.cards.length > 0 && viewMode === "ledger" && (
-        <div className="border border-border bg-card overflow-x-auto">
-          <table className="w-full text-sm border-collapse">
-            <thead>
-              <tr className="border-b border-border bg-muted/60 text-left text-muted-foreground">
-                <th className="py-2.5 px-3 font-medium">Card</th>
-                <th className="py-2.5 px-3 font-medium">Rarities</th>
-                <th className="py-2.5 px-3 font-medium text-right">Qty</th>
-                <th className="py-2.5 px-3 font-medium text-right">
-                  Est. Value
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {data.cards.map((card) => (
-                <tr
-                  key={card.id}
-                  className="hover:bg-accent/50 transition-[background-color] duration-[var(--dur-micro)] motion-reduce:transition-none"
-                >
-                  <td className="py-2.5 px-3">
-                    <Link
-                      to="/cards/$cardId"
-                      params={{ cardId: String(card.id) }}
-                      className="flex items-center gap-3 font-heading font-bold text-foreground hover:text-[var(--color-accent)]"
-                    >
-                      {card.thumbnailUrl ? (
-                        <img
-                          src={card.thumbnailUrl}
-                          alt=""
-                          loading="lazy"
-                          className="h-10 w-7 object-cover border border-border shrink-0"
-                        />
-                      ) : (
-                        <span className="h-10 w-7 bg-muted border border-border shrink-0" />
-                      )}
-                      <span>{card.name}</span>
-                    </Link>
-                  </td>
-                  <td className="py-2.5 px-3">
-                    <div className="flex flex-wrap gap-1">
-                      {card.rarities.slice(0, 3).map((r) => (
-                        <Badge key={r} variant="secondary" className="text-[11px]">
-                          {r}
-                        </Badge>
-                      ))}
-                      {card.rarities.length > 3 && (
-                        <Badge variant="outline" className="text-[11px]">
-                          +{card.rarities.length - 3}
-                        </Badge>
-                      )}
-                    </div>
-                  </td>
-                  <td className="py-2.5 px-3 text-right num">
-                    {card.totalQuantity}
-                  </td>
-                  <td className="py-2.5 px-3 text-right num font-semibold">
-                    {formatPriceCents(card.estimatedValueCents)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <CardsLedger cards={data.cards} />
       )}
 
       <Dialog open={addOpen} onOpenChange={setAddOpen}>

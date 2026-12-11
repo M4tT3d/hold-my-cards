@@ -2,6 +2,10 @@ import { IconAlertCircle, IconCheck, IconX } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { BlueprintSearchBox } from "~/components/BlueprintSearchBox";
+import {
+  ConditionSelect,
+  LanguageSelect,
+} from "~/components/CardCopyControls";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import {
@@ -12,17 +16,8 @@ import {
   FieldSet,
 } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "~/components/ui/select";
 import { Spinner } from "~/components/ui/spinner";
 import { addCard } from "~/lib/api/cards";
-import { CARD_CONDITIONS, SUPPORTED_LANGUAGES } from "~/lib/card-constants";
 import type { BlueprintSearchResult } from "~/server/collection";
 
 interface ManualCardFormProps {
@@ -185,44 +180,12 @@ export function ManualCardForm({ onSuccess }: ManualCardFormProps) {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <Field>
             <FieldLabel>Condition</FieldLabel>
-            <Select
-              value={condition}
-              onValueChange={(val) => setCondition(val ?? "Near Mint")}
-            >
-              <SelectTrigger className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {CARD_CONDITIONS.map((cond) => (
-                    <SelectItem key={cond} value={cond}>
-                      {cond}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
+            <ConditionSelect value={condition} onChange={setCondition} />
           </Field>
 
           <Field>
             <FieldLabel>Language</FieldLabel>
-            <Select
-              value={language}
-              onValueChange={(val) => setLanguage(val ?? "it")}
-            >
-              <SelectTrigger className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {SUPPORTED_LANGUAGES.map((lang) => (
-                    <SelectItem key={lang.code} value={lang.code}>
-                      {lang.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
+            <LanguageSelect value={language} onChange={setLanguage} />
           </Field>
 
           <Field>

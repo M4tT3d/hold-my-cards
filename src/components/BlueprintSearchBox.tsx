@@ -1,8 +1,9 @@
 import { IconSearch } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
+import { useDebouncedValue } from "~/hooks/use-debounced-value";
 import { searchBlueprintsFn } from "~/lib/api/cards";
 import type { BlueprintSearchResult } from "~/server/collection";
 
@@ -20,12 +21,7 @@ export function BlueprintSearchBox({
   onSelect,
 }: BlueprintSearchBoxProps) {
   const [searchTerm, setSearchTerm] = useState(initialQuery);
-  const [debouncedQuery, setDebouncedQuery] = useState(initialQuery.trim());
-
-  useEffect(() => {
-    const timer = setTimeout(() => setDebouncedQuery(searchTerm.trim()), 200);
-    return () => clearTimeout(timer);
-  }, [searchTerm]);
+  const debouncedQuery = useDebouncedValue(searchTerm, 200).trim();
 
   const blueprintQuery = useQuery({
     queryKey: [queryKeyPrefix, debouncedQuery],

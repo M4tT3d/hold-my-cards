@@ -1,44 +1,24 @@
-import {
-  IconAlertCircle,
-  IconArrowLeft,
-  IconLink,
-  IconTrash,
-} from "@tabler/icons-react";
+import { IconAlertCircle, IconArrowLeft } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { BlueprintSearchBox } from "~/components/BlueprintSearchBox";
+import { CardCopyRow } from "~/components/CardCopyRow";
 import { Alert, AlertDescription } from "~/components/ui/alert";
-import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent } from "~/components/ui/card";
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
 } from "~/components/ui/dialog";
-import { Field, FieldLabel } from "~/components/ui/field";
-import { Input } from "~/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
 import {
   deleteCardCopyFn,
   getCardById,
   updateCardCopyFn,
 } from "~/lib/api/cards";
-import {
-  CARD_CONDITIONS,
-  formatPriceCents,
-  SUPPORTED_LANGUAGES,
-} from "~/lib/card-constants";
+import { formatPriceCents } from "~/lib/card-constants";
 import type { CardCopyDetail } from "~/server/collection";
 
 export const Route = createFileRoute("/cards/$cardId/")({
@@ -99,6 +79,7 @@ function CardDetailPage() {
   });
 
   const card = detailQuery.data;
+  const mutationError = updateMutation.error ?? deleteMutation.error;
 
   return (
     <main className="container max-w-5xl py-8 flex flex-col gap-6">
@@ -112,7 +93,7 @@ function CardDetailPage() {
       {detailQuery.isLoading && (
         <div className="flex flex-col gap-4">
           <Skeleton className="h-12 w-64" />
-          <Skeleton className="h-36 w-full rounded-xl" />
+          <Skeleton className="h-36 w-full" />
         </div>
       )}
 
@@ -125,43 +106,32 @@ function CardDetailPage() {
 
       {card && (
         <>
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div className="flex flex-col gap-1.5">
-              <h1>{card.name}</h1>
-              <div className="flex items-center gap-3 text-sm text-muted-foreground">
-                <span>
-                  <strong className="num font-semibold text-foreground">
-                    {card.copies.length}
-                  </strong>{" "}
-                  {card.copies.length === 1 ? "CardCopy" : "CardCopy entries"}
-                </span>
-                <span className="h-3.5 w-px bg-border" aria-hidden="true" />
-                <span>
-                  <strong className="num font-semibold text-foreground">
-                    {card.totalQuantity}
-                  </strong>{" "}
-                  total copies
-                </span>
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div className="flex flex-col gap-1">
+                <h1>{card.name}</h1>
+                <p className="text-sm text-muted-foreground">
+                  <span className="num">{card.copies.length}</span>{" "}
+                  {card.copies.length === 1 ? "CardCopy" : "CardCopy entries"} ·{" "}
+                  <span className="num">{card.totalQuantity}</span> total
+                </p>
+              </div>
+              <div className="text-right">
+                <div className="text-xs text-muted-foreground">
+                  Estimated Value
+                </div>
+                <div className="text-xl font-semibold num">
+                  {formatPriceCents(card.estimatedValueCents)}
+                </div>
               </div>
             </div>
-            <div className="text-right">
-              <div className="text-xs text-muted-foreground">
-                Estimated Value
-              </div>
-              <div className="num text-2xl font-semibold text-foreground">
-                {formatPriceCents(card.estimatedValueCents)}
-              </div>
-            </div>
+            <hr className="rule--double" />
           </div>
 
-          <hr className="rule--double" />
-
-          {updateMutation.isError && (
+          {mutationError && (
             <Alert variant="destructive">
               <IconAlertCircle />
-              <AlertDescription>
-                {updateMutation.error.message}
-              </AlertDescription>
+              <AlertDescription>{mutationError.message}</AlertDescription>
             </Alert>
           )}
 
@@ -198,7 +168,7 @@ function CardDetailPage() {
               <img
                 src={zoomedImage.url}
                 alt={zoomedImage.label}
-                className="max-h-[75vh] rounded-lg object-contain"
+                className="max-h-[75vh] object-contain"
               />
             </div>
           )}
@@ -250,197 +220,5 @@ function CardDetailPage() {
         </DialogContent>
       </Dialog>
     </main>
-  );
-}
-
-function CardCopyRow({
-  copy,
-  isSaving,
-  onUpdate,
-  onDelete,
-  onZoom,
-  onOpenRelink,
-}: {
-  copy: CardCopyDetail;
-  isSaving: boolean;
-  onUpdate: (patch: {
-    quantity?: number;
-    condition?: string;
-    language?: string;
-  }) => void;
-  onDelete: () => void;
-  onZoom: (url: string, label: string) => void;
-  onOpenRelink: () => void;
-}) {
-  const [quantity, setQuantity] = useState(copy.quantity);
-  const [condition, setCondition] = useState(copy.condition);
-  const [language, setLanguage] = useState(copy.language);
-
-  useEffect(() => {
-    setQuantity(copy.quantity);
-    setCondition(copy.condition);
-    setLanguage(copy.language);
-  }, [copy.quantity, copy.condition, copy.language]);
-
-  const frontThumb = copy.frontUrl ?? copy.blueprintImageUrl;
-  const isDirty =
-    quantity !== copy.quantity ||
-    condition !== copy.condition ||
-    language !== copy.language;
-
-  return (
-    <Card className="py-4">
-      <CardContent className="flex flex-col md:flex-row gap-4">
-        <div className="flex gap-2 shrink-0">
-          {frontThumb ? (
-            <button
-              type="button"
-              onClick={() => onZoom(frontThumb, `${copy.setNumber} (Front)`)}
-              className="h-28 w-20 rounded-md overflow-hidden border bg-muted hover:opacity-90"
-            >
-              <img
-                src={frontThumb}
-                alt={`${copy.setNumber} front`}
-                className="h-full w-full object-cover"
-              />
-            </button>
-          ) : (
-            <div className="h-28 w-20 rounded-md border bg-muted flex items-center justify-center text-[10px] text-muted-foreground">
-              No front
-            </div>
-          )}
-          {copy.backUrl && (
-            <button
-              type="button"
-              onClick={() => onZoom(copy.backUrl!, `${copy.setNumber} (Back)`)}
-              className="h-28 w-20 rounded-md overflow-hidden border bg-muted hover:opacity-90"
-            >
-              <img
-                src={copy.backUrl}
-                alt={`${copy.setNumber} back`}
-                className="h-full w-full object-cover"
-              />
-            </button>
-          )}
-        </div>
-
-        <div className="flex-1 flex flex-col gap-3">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center gap-2 font-semibold text-sm">
-                <span>{copy.setNumber}</span>
-                <Badge variant="secondary">{copy.rarity}</Badge>
-              </div>
-              <div className="text-xs text-muted-foreground">
-                {copy.blueprintId
-                  ? `${copy.expansionName ?? copy.expansionCode ?? "Linked"} (Blueprint #${copy.blueprintId})`
-                  : "Unlinked (freeform entry)"}
-              </div>
-            </div>
-            <div className="text-right">
-              <div className="text-sm font-semibold">
-                {formatPriceCents(copy.cachedPriceCents)}
-              </div>
-              <div className="text-[11px] text-muted-foreground">per copy</div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <Field>
-              <FieldLabel className="text-xs text-muted-foreground">
-                Quantity
-              </FieldLabel>
-              <Input
-                type="number"
-                min={1}
-                value={quantity}
-                onChange={(e) =>
-                  setQuantity(Math.max(1, Number(e.target.value)))
-                }
-              />
-            </Field>
-            <Field>
-              <FieldLabel className="text-xs text-muted-foreground">
-                Condition
-              </FieldLabel>
-              <Select
-                value={condition}
-                onValueChange={(val) => setCondition(val ?? copy.condition)}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {CARD_CONDITIONS.map((c) => (
-                      <SelectItem key={c} value={c}>
-                        {c}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field>
-              <FieldLabel className="text-xs text-muted-foreground">
-                Language
-              </FieldLabel>
-              <Select
-                value={language}
-                onValueChange={(val) => setLanguage(val ?? copy.language)}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {SUPPORTED_LANGUAGES.map((l) => (
-                      <SelectItem key={l.code} value={l.code}>
-                        {l.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onOpenRelink}
-            >
-              <IconLink data-icon="inline-start" />
-              {copy.blueprintId ? "Change Blueprint" : "Link Blueprint"}
-            </Button>
-
-            <div className="flex items-center gap-2">
-              {isDirty && (
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={isSaving}
-                  onClick={() => onUpdate({ quantity, condition, language })}
-                >
-                  Save Changes
-                </Button>
-              )}
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                disabled={isSaving}
-                onClick={onDelete}
-              >
-                <IconTrash data-icon="inline-start" />
-                Delete
-              </Button>
-            </div>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
   );
 }
