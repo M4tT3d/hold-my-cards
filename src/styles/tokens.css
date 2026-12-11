@@ -1,0 +1,152 @@
+:root {
+  color-scheme: light dark;
+
+  /* Hallmark scale & rhythm */
+  --space-3xs: 2px;
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 40px;
+  --space-2xl: 64px;
+  --space-3xl: 96px;
+  --space-4xl: 144px;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.2rem;
+  --text-xl: 1.44rem;
+  --text-2xl: 1.728rem;
+  --text-3xl: 2.074rem;
+
+  --text-display-s: 1.44rem;
+  --text-display: 1.728rem;
+  --text-section: 1.2rem;
+  --text-title: 1rem;
+  --text-lead: 1rem;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms;
+  --dur-short: 220ms;
+  --dur-long: 420ms;
+
+  --container: 1440px;
+  --gutter: 64px;
+  --gap-columns: 32px;
+  --section-gap-s: 120px;
+  --section-gap: 144px;
+  --section-gap-l: 176px;
+
+  --z-base: 1;
+  --z-raised: 10;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-sticky-nav: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+  --z-tooltip: 600;
+
+  /* Newsprint light tokens */
+  --color-paper: oklch(94% 0.011 92);
+  --color-paper-2: oklch(90.5% 0.015 88);
+  --color-paper-3: oklch(87% 0.017 86);
+  --color-ink: oklch(17% 0.012 60);
+  --color-ink-2: oklch(27% 0.012 58);
+  --color-muted: oklch(44% 0.014 60);
+  --color-rule: oklch(72% 0.015 75);
+  --color-rule-2: oklch(34% 0.012 60);
+  --color-accent: oklch(44% 0.13 32);
+  --color-accent-ink: oklch(95% 0.012 90);
+  --color-focus: oklch(48% 0.17 32);
+  --color-error: oklch(50% 0.19 27);
+  --color-success: oklch(46% 0.12 150);
+
+  --font-display: "Zilla Slab", ui-serif, Georgia, serif;
+  --font-body: "Spectral", ui-serif, Georgia, serif;
+  --font-outlier: "Libre Franklin", ui-sans-serif, system-ui, sans-serif;
+
+  --radius-card: 0px;
+  --radius-pill: 0px;
+  --rule-hair: 1px;
+  --shadow-card: none;
+  --tracking-display: -0.02em;
+  --display-weight: 700;
+  --body-weight: 400;
+
+  /* Semantic shadcn tokens mapped to Newsprint */
+  --radius: 0px;
+  --background: var(--color-paper);
+  --foreground: var(--color-ink);
+  --card: var(--color-paper-2);
+  --card-foreground: var(--color-ink);
+  --popover: var(--color-paper);
+  --popover-foreground: var(--color-ink);
+  --primary: var(--color-ink);
+  --primary-foreground: var(--color-paper);
+  --secondary: var(--color-paper-2);
+  --secondary-foreground: var(--color-ink);
+  --muted: var(--color-paper-2);
+  --muted-foreground: var(--color-muted);
+  --accent: var(--color-paper-3);
+  --accent-foreground: var(--color-ink);
+  --destructive: var(--color-error);
+  --border: var(--color-rule);
+  --input: var(--color-rule-2);
+  --ring: var(--color-focus);
+  --chart-1: var(--color-accent);
+  --chart-2: oklch(56% 0.11 55);
+  --chart-3: oklch(48% 0.08 150);
+  --chart-4: oklch(52% 0.06 230);
+  --chart-5: var(--color-ink-2);
+  --sidebar: var(--color-paper-2);
+  --sidebar-foreground: var(--color-ink);
+  --sidebar-primary: var(--color-ink);
+  --sidebar-primary-foreground: var(--color-paper);
+  --sidebar-accent: var(--color-paper-3);
+  --sidebar-accent-foreground: var(--color-ink);
+  --sidebar-border: var(--color-rule);
+  --sidebar-ring: var(--color-focus);
+}
+
+[data-mode="dark"],
+.dark {
+  color-scheme: dark;
+  --color-paper: oklch(15% 0.011 92);
+  --color-paper-2: oklch(18.5% 0.012 88);
+  --color-paper-3: oklch(22.5% 0.014 86);
+  --color-ink: oklch(93% 0.011 60);
+  --color-ink-2: oklch(82% 0.011 58);
+  --color-muted: oklch(67% 0.013 60);
+  --color-rule: oklch(30% 0.013 75);
+  --color-rule-2: oklch(54% 0.013 60);
+  --color-accent: oklch(64% 0.11 32);
+  --color-accent-ink: oklch(15% 0.011 60);
+  --color-focus: oklch(68% 0.13 32);
+  --color-error: oklch(68% 0.16 27);
+  --color-success: oklch(68% 0.11 150);
+  --body-weight: 400;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-mode="light"]):not(.light) {
+    color-scheme: dark;
+    --color-paper: oklch(15% 0.011 92);
+    --color-paper-2: oklch(18.5% 0.012 88);
+    --color-paper-3: oklch(22.5% 0.014 86);
+    --color-ink: oklch(93% 0.011 60);
+    --color-ink-2: oklch(82% 0.011 58);
+    --color-muted: oklch(67% 0.013 60);
+    --color-rule: oklch(30% 0.013 75);
+    --color-rule-2: oklch(54% 0.013 60);
+    --color-accent: oklch(64% 0.11 32);
+    --color-accent-ink: oklch(15% 0.011 60);
+    --color-focus: oklch(68% 0.13 32);
+    --color-error: oklch(68% 0.16 27);
+    --color-success: oklch(68% 0.11 150);
+    --body-weight: 400;
+  }
+}

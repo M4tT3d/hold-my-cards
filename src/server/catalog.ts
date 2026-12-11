@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { db } from "~/db";
 import { ctBlueprints, games } from "~/db/schema";
 import { cardTraderFetch } from "./cardtrader";
+import axios from "redaxios";
 
 interface CtGame {
   id: number;
@@ -48,7 +49,7 @@ export interface CatalogSyncResult {
   durationMs: number;
 }
 
-const UPSERT_CHUNK_SIZE = 500;
+const UPSERT_CHUNK_SIZE = 600;
 
 function pickStringProperty(
   props: Record<string, unknown> | null | undefined,
@@ -123,6 +124,55 @@ export async function syncCardTraderCatalog(options?: {
 
   let blueprintsUpserted = 0;
 
+  let itCardsPool: {
+    name: string;
+    nameEn: string;
+    cardSets: {
+      expansionCode: string;
+      collectorNumber: string;
+    }[];
+  }[] = [];
+  const ygoProDeckCardsPoolRes = await axios.get<{
+    data: {
+      name: string;
+      name_en: string;
+      card_sets?: {
+        set_code: string;
+      }[];
+    }[];
+  }>("https://db.ygoprodeck.com/api/v7/cardinfo.php", {
+    params: {
+      language: "it",
+    },
+  });
+  if (ygoProDeckCardsPoolRes.status === 200) {
+    itCardsPool = ygoProDeckCardsPoolRes.data.data
+      .map((card) => {
+        if (!card.card_sets) return undefined;
+
+        const cardSets = card.card_sets.reduce(
+          (acc, curr) => {
+            const [expansionCode, langAndNumber] = curr.set_code.split("-");
+            acc.push({
+              expansionCode: expansionCode.toLowerCase(),
+              collectorNumber: langAndNumber?.slice(2).toLowerCase() ?? "",
+            });
+            return acc;
+          },
+          new Array<{
+            expansionCode: string;
+            collectorNumber: string;
+          }>(),
+        );
+        return {
+          name: card.name,
+          nameEn: card.name_en,
+          cardSets,
+        };
+      })
+      .filter((card) => card !== undefined);
+  }
+
   for (let i = 0; i < ygoExpansions.length; i++) {
     const expansion = ygoExpansions[i];
     const exported = await fetchArray<CtBlueprint>(
@@ -135,23 +185,36 @@ export async function syncCardTraderCatalog(options?: {
           bp.game_id === ygoGame.id &&
           bp.category_id === singleCardsCategory.id,
       )
-      .map((bp) => ({
-        id: bp.id,
-        gameId: ygoGame.id,
-        expansionId: expansion.id,
-        expansionCode: expansion.code,
-        expansionName: expansion.name,
-        name: bp.name,
-        version: bp.version,
-        collectorNumber: pickStringProperty(bp.fixed_properties, [
+      .map((bp) => {
+        const collectorNumber = pickStringProperty(bp.fixed_properties, [
           "collector_number",
-        ]),
-        rarity: pickStringProperty(bp.fixed_properties, [
-          "yugioh_rarity",
-          "rarity",
-        ]),
-        imageUrl: bp.image_url ?? null,
-      }));
+        ]);
+        const itName = itCardsPool.find(
+          (card) =>
+            card.cardSets.find(
+              ({ collectorNumber: cNumber, expansionCode }) =>
+                cNumber === collectorNumber &&
+                expansionCode === expansion.code.toLowerCase(),
+            ) || card.nameEn.toLowerCase() === bp.name.toLowerCase(),
+        )?.name;
+
+        return {
+          id: bp.id,
+          gameId: ygoGame.id,
+          expansionId: expansion.id,
+          expansionCode: expansion.code,
+          expansionName: expansion.name,
+          nameEn: bp.name,
+          version: bp.version,
+          collectorNumber,
+          rarity: pickStringProperty(bp.fixed_properties, [
+            "yugioh_rarity",
+            "rarity",
+          ]),
+          imageUrl: bp.image_url ?? null,
+          localizedNames: itName ? { it: itName } : undefined,
+        };
+      });
 
     for (
       let offset = 0;
@@ -169,10 +232,12 @@ export async function syncCardTraderCatalog(options?: {
             expansionId: sql`excluded.expansion_id`,
             expansionCode: sql`excluded.expansion_code`,
             expansionName: sql`excluded.expansion_name`,
-            name: sql`excluded.name`,
+            nameEn: sql`excluded.name_en`,
+            version: sql`excluded.version`,
             collectorNumber: sql`excluded.collector_number`,
             rarity: sql`excluded.rarity`,
             imageUrl: sql`excluded.image_url`,
+            localizedNames: sql`excluded.localized_names`,
           },
         });
     }

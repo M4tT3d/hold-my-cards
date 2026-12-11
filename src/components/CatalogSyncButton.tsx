@@ -1,37 +1,29 @@
 import { IconAlertCircle, IconCheck, IconRefresh } from "@tabler/icons-react";
 import { useMutation } from "@tanstack/react-query";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import type { CatalogSyncResult } from "~/server/catalog";
-import redaxios from "redaxios";
+import { Spinner } from "~/components/ui/spinner";
+import { syncCatalogFn } from "~/lib/api/catalog";
 
 export function CatalogSyncButton() {
   const mutation = useMutation({
-    mutationFn: async () => {
-      const res = await redaxios.post<CatalogSyncResult>("/api/catalog/sync");
-      if (res.status !== 201) {
-        const message =
-          (res.data as unknown as { error: string }).error ??
-          "Catalog sync failed";
-        throw new Error(message);
-      }
-      return res.data;
-    },
+    mutationFn: () => syncCatalogFn(),
   });
 
   return (
     <div className="flex items-center gap-2">
       {mutation.isSuccess && (
-        <span className="inline-flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400">
-          <IconCheck className="size-3.5" />
-          Synced {mutation.data.blueprintsUpserted.toLocaleString()} blueprints
-          ({mutation.data.expansionsProcessed} expansions)
-        </span>
+        <Badge variant="secondary">
+          <IconCheck data-icon="inline-start" />
+          Synced {mutation.data.blueprintsUpserted.toLocaleString()} blueprints (
+          {mutation.data.expansionsProcessed} expansions)
+        </Badge>
       )}
       {mutation.isError && (
-        <span className="inline-flex items-center gap-1 text-xs text-destructive">
-          <IconAlertCircle className="size-3.5" />
+        <Badge variant="destructive">
+          <IconAlertCircle data-icon="inline-start" />
           {mutation.error.message}
-        </span>
+        </Badge>
       )}
       <Button
         variant="outline"
@@ -39,7 +31,11 @@ export function CatalogSyncButton() {
         disabled={mutation.isPending}
         onClick={() => mutation.mutate()}
       >
-        <IconRefresh className={mutation.isPending ? "animate-spin" : ""} />
+        {mutation.isPending ? (
+          <Spinner data-icon="inline-start" />
+        ) : (
+          <IconRefresh data-icon="inline-start" />
+        )}
         {mutation.isPending
           ? "Syncing Catalog..."
           : "Update CardTrader Catalog"}

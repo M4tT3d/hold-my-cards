@@ -10,53 +10,79 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as ApiCatalogSyncRouteImport } from './routes/api/catalog.sync'
-import { Route as ApiImgSplatRouteImport } from './routes/api/img.$'
+import { Route as CardsIndexRouteImport } from './routes/cards/index'
+import { Route as ImportIndexRouteImport } from './routes/import/index'
+import { Route as CardsCardIdIndexRouteImport } from './routes/cards/$cardId/index'
+import { Route as ApiImgSplatIndexRouteImport } from './routes/api/img/$/index'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiCatalogSyncRoute = ApiCatalogSyncRouteImport.update({
-  id: '/api/catalog/sync',
-  path: '/api/catalog/sync',
+const CardsIndexRoute = CardsIndexRouteImport.update({
+  id: '/cards/',
+  path: '/cards/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiImgSplatRoute = ApiImgSplatRouteImport.update({
-  id: '/api/img/$',
-  path: '/api/img/$',
+const ImportIndexRoute = ImportIndexRouteImport.update({
+  id: '/import/',
+  path: '/import/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CardsCardIdIndexRoute = CardsCardIdIndexRouteImport.update({
+  id: '/cards/$cardId/',
+  path: '/cards/$cardId/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiImgSplatIndexRoute = ApiImgSplatIndexRouteImport.update({
+  id: '/api/img/$/',
+  path: '/api/img/$/',
   getParentRoute: () => rootRouteImport,
 } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/api/catalog/sync': typeof ApiCatalogSyncRoute
-  '/api/img/$': typeof ApiImgSplatRoute
+  '/cards/': typeof CardsIndexRoute
+  '/import/': typeof ImportIndexRoute
+  '/cards/$cardId/': typeof CardsCardIdIndexRoute
+  '/api/img/$/': typeof ApiImgSplatIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/api/catalog/sync': typeof ApiCatalogSyncRoute
-  '/api/img/$': typeof ApiImgSplatRoute
+  '/cards': typeof CardsIndexRoute
+  '/import': typeof ImportIndexRoute
+  '/cards/$cardId': typeof CardsCardIdIndexRoute
+  '/api/img/$': typeof ApiImgSplatIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/api/catalog/sync': typeof ApiCatalogSyncRoute
-  '/api/img/$': typeof ApiImgSplatRoute
+  '/cards/': typeof CardsIndexRoute
+  '/import/': typeof ImportIndexRoute
+  '/cards/$cardId/': typeof CardsCardIdIndexRoute
+  '/api/img/$/': typeof ApiImgSplatIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/api/catalog/sync' | '/api/img/$'
+  fullPaths: '/' | '/cards/' | '/import/' | '/cards/$cardId/' | '/api/img/$/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/api/catalog/sync' | '/api/img/$'
-  id: '__root__' | '/' | '/api/catalog/sync' | '/api/img/$'
+  to: '/' | '/cards' | '/import' | '/cards/$cardId' | '/api/img/$'
+  id:
+    | '__root__'
+    | '/'
+    | '/cards/'
+    | '/import/'
+    | '/cards/$cardId/'
+    | '/api/img/$/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  ApiCatalogSyncRoute: typeof ApiCatalogSyncRoute
-  ApiImgSplatRoute: typeof ApiImgSplatRoute
+  CardsIndexRoute: typeof CardsIndexRoute
+  ImportIndexRoute: typeof ImportIndexRoute
+  CardsCardIdIndexRoute: typeof CardsCardIdIndexRoute
+  ApiImgSplatIndexRoute: typeof ApiImgSplatIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -68,18 +94,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/catalog/sync': {
-      id: '/api/catalog/sync'
-      path: '/api/catalog/sync'
-      fullPath: '/api/catalog/sync'
-      preLoaderRoute: typeof ApiCatalogSyncRouteImport
+    '/cards/': {
+      id: '/cards/'
+      path: '/cards'
+      fullPath: '/cards/'
+      preLoaderRoute: typeof CardsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/img/$': {
-      id: '/api/img/$'
+    '/import/': {
+      id: '/import/'
+      path: '/import'
+      fullPath: '/import/'
+      preLoaderRoute: typeof ImportIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/cards/$cardId/': {
+      id: '/cards/$cardId/'
+      path: '/cards/$cardId'
+      fullPath: '/cards/$cardId/'
+      preLoaderRoute: typeof CardsCardIdIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/img/$/': {
+      id: '/api/img/$/'
       path: '/api/img/$'
-      fullPath: '/api/img/$'
-      preLoaderRoute: typeof ApiImgSplatRouteImport
+      fullPath: '/api/img/$/'
+      preLoaderRoute: typeof ApiImgSplatIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
   }
@@ -87,8 +127,10 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  ApiCatalogSyncRoute: ApiCatalogSyncRoute,
-  ApiImgSplatRoute: ApiImgSplatRoute,
+  CardsIndexRoute: CardsIndexRoute,
+  ImportIndexRoute: ImportIndexRoute,
+  CardsCardIdIndexRoute: CardsCardIdIndexRoute,
+  ApiImgSplatIndexRoute: ApiImgSplatIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -1,0 +1,28 @@
+services:
+  postgres:
+    image: postgres:19-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ygo
+      POSTGRES_PASSWORD: ygo_secret_password
+      POSTGRES_DB: yugioh_binder
+    command: >
+      postgres
+      -c shared_buffers=64MB
+      -c work_mem=4MB
+      -c max_connections=20
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/
+    ports:
+      - "5432:5432"
+
+  garage:
+    image: dxflrs/garage:v2.6.0
+    restart: unless-stopped
+    volumes:
+      - ./data/garage/garage.toml:/etc/garage.toml:ro
+      - ./data/garage/meta:/var/lib/garage/meta
+      - ./data/garage/data:/var/lib/garage/data
+    ports:
+      - "3900:3900" # API S3
+      - "3902:3902" # Web endpoint (opzionale, per servire immagini pubbliche in sola lettura)

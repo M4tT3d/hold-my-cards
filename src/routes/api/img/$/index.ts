@@ -23,7 +23,7 @@ function toWebStream(body: unknown): ReadableStream<Uint8Array> {
   throw new Error('Unsupported S3 response body stream')
 }
 
-export const Route = createFileRoute('/api/img/$')({
+export const Route = createFileRoute('/api/img/$/')({
   server: {
     handlers: {
       GET: async ({ params }) => {

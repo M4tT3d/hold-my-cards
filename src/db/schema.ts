@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   index,
   integer,
+  jsonb,
   pgTable,
   serial,
   text,
@@ -11,16 +12,9 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
-export const CARD_CONDITIONS = [
-  "Near Mint",
-  "Slightly Played",
-  "Moderately Played",
-  "Played",
-  "Heavily Played",
-  "Poor",
-] as const;
+import type { CardCondition } from "../lib/card-constants";
 
-export type CardCondition = (typeof CARD_CONDITIONS)[number];
+export { CARD_CONDITIONS, type CardCondition } from "../lib/card-constants";
 
 export type ImportBatchStatus = "processing" | "review" | "completed";
 export type StagedCardAiStatus = "pending" | "done" | "error";
@@ -41,7 +35,11 @@ export const ctBlueprints = pgTable(
     expansionId: integer("expansion_id").notNull(),
     expansionCode: text("expansion_code").notNull(),
     expansionName: text("expansion_name").notNull(),
-    name: text("name").notNull(),
+    nameEn: text("name_en").notNull(),
+    localizedNames: jsonb("localized_names")
+      .$type<Record<string, string>>()
+      .default({})
+      .notNull(),
     collectorNumber: text("collector_number").notNull(),
     rarity: text("rarity").notNull(),
     imageUrl: text("image_url"),
