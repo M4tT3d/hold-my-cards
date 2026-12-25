@@ -10,14 +10,14 @@ import {
   games,
 } from "~/db/schema";
 
-const DEFAULT_GAME_NAME = "Yu-Gi-Oh!";
+import { DEFAULT_GAME_NAME } from "~/lib/card-constants";
+import { imageProxyUrl } from "~/server/card-media";
 
 function imageUrlForCopy(
   frontS3Key: string | null,
   blueprintImageUrl: string | null,
 ): string | null {
-  if (frontS3Key) return `/api/img/${frontS3Key}`;
-  return blueprintImageUrl ?? null;
+  return imageProxyUrl(frontS3Key) ?? blueprintImageUrl ?? null;
 }
 
 async function resolveDefaultGameId(): Promise<number> {

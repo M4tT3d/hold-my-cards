@@ -5,7 +5,7 @@ import { z } from "zod";
 import { db } from "~/db";
 import { importBatches, stagedCards } from "~/db/schema";
 import type { SlotRect } from "~/lib/binder-grid";
-import { getObjectStream } from "~/lib/s3";
+import { defaultCardMediaStore } from "~/server/card-media";
 import { matchBlueprintsForCard } from "~/server/blueprints";
 
 const VLM_TIMEOUT_MS = 45_000;
@@ -77,12 +77,11 @@ export function parseVlmJsonContent(raw: string): VlmExtractionResult {
 }
 
 async function readS3Buffer(key: string): Promise<Buffer> {
-  const res = await getObjectStream(key);
-  if (!res.Body) {
+  const buffer = await defaultCardMediaStore.getBuffer(key);
+  if (!buffer) {
     throw new Error(`Empty S3 body for ${key}`);
   }
-  const bytes = await res.Body.transformToByteArray();
-  return Buffer.from(bytes);
+  return buffer;
 }
 
 async function postVlmChatJson(

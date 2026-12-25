@@ -8,9 +8,11 @@ import {
   mapBackSlotIndex,
   type GridCalibration,
 } from "~/lib/binder-grid";
-import { stagingKey, uploadObject } from "~/lib/s3";
 import { detectPageSlotsWithSharp } from "~/server/card-detect";
-import { deleteS3Keys, encodeCardWebp } from "~/server/media";
+import {
+  defaultCardMediaStore,
+  type CardMediaStore,
+} from "~/server/card-media";
 
 export type CropMode = "manual" | "vlm";
 
@@ -84,14 +86,17 @@ async function extractSlotCrop(
   return sharp(pageData).extract(rect).toBuffer();
 }
 
-export async function ingestBinderPage(params: {
-  batchId: string;
-  filename: string;
-  frontBuffer: Buffer;
-  backBuffer: Buffer | null;
-  calibration: GridCalibration;
-  cropMode?: CropMode;
-}): Promise<IngestBinderPageResult> {
+export async function ingestBinderPage(
+  params: {
+    batchId: string;
+    filename: string;
+    frontBuffer: Buffer;
+    backBuffer: Buffer | null;
+    calibration: GridCalibration;
+    cropMode?: CropMode;
+  },
+  mediaStore: CardMediaStore = defaultCardMediaStore,
+): Promise<IngestBinderPageResult> {
   const cropMode = params.cropMode ?? "manual";
   const [batch] = await db
     .select({ id: importBatches.id })
@@ -112,7 +117,7 @@ export async function ingestBinderPage(params: {
     ? await prepareRotatedPage(params.backBuffer, params.calibration, cropMode)
     : null;
 
-  const uploadedKeys: string[] = [];
+  const mediaTx = mediaStore.begin();
   const rowsToInsert: Array<{
     id: string;
     batchId: string;
@@ -135,9 +140,12 @@ export async function ingestBinderPage(params: {
       }
 
       const stagedCardId = crypto.randomUUID();
-      const frontKey = stagingKey(params.batchId, stagedCardId, "front");
-      await uploadObject(frontKey, await encodeCardWebp(frontCrop));
-      uploadedKeys.push(frontKey);
+      const frontKey = await mediaTx.uploadStagingScan(
+        params.batchId,
+        stagedCardId,
+        "front",
+        frontCrop,
+      );
 
       let backKey: string | null = null;
       if (backPage) {
@@ -149,9 +157,12 @@ export async function ingestBinderPage(params: {
           backPage.data,
           backPage.rects[backSlotIdx],
         );
-        backKey = stagingKey(params.batchId, stagedCardId, "back");
-        await uploadObject(backKey, await encodeCardWebp(backCrop));
-        uploadedKeys.push(backKey);
+        backKey = await mediaTx.uploadStagingScan(
+          params.batchId,
+          stagedCardId,
+          "back",
+          backCrop,
+        );
       }
 
       rowsToInsert.push({
@@ -177,13 +188,15 @@ export async function ingestBinderPage(params: {
       });
     }
 
+    await mediaTx.commit();
+
     return {
       stagedCount: rowsToInsert.length,
       skippedBlankCount,
       stagedCardIds: rowsToInsert.map((r) => r.id),
     };
   } catch (err) {
-    await deleteS3Keys(uploadedKeys);
+    await mediaTx.rollback();
     throw err;
   }
 }

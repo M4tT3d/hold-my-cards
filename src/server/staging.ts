@@ -1,29 +1,24 @@
-import crypto from "node:crypto";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "~/db";
 import {
-  cardCopies,
   ctBlueprints,
-  games,
   importBatches,
   stagedCards,
   type ImportBatchStatus,
   type StagedCardAiStatus,
 } from "~/db/schema";
-import { DEFAULT_GAME_ID, DEFAULT_GAME_NAME } from "~/lib/contants";
-import { cardKey, copyObject, imageProxyUrl } from "~/lib/s3";
+import { normalizeCondition, normalizeLanguage } from "~/lib/card-constants";
 import {
   findBlueprintById,
   matchBlueprintsForCard,
   type BlueprintSearchResult,
 } from "~/server/blueprints";
 import {
-  buildCardCopyMatchWhere,
-  normalizeCondition,
-  normalizeLanguage,
-  upsertCardRow,
-} from "~/server/collection";
-import { deleteS3Keys } from "~/server/media";
+  defaultCardMediaStore,
+  imageProxyUrl,
+  type CardMediaStore,
+} from "~/server/card-media";
+import { upsertCardCopy } from "~/server/collection";
 
 export interface OpenImportBatchSummary {
   id: string;
@@ -272,7 +267,10 @@ export async function updateStagedCard(
   return updated;
 }
 
-export async function discardStagedCard(stagedCardId: string) {
+export async function discardStagedCard(
+  stagedCardId: string,
+  mediaStore: CardMediaStore = defaultCardMediaStore,
+) {
   const [deleted] = await db
     .delete(stagedCards)
     .where(eq(stagedCards.id, stagedCardId))
@@ -282,7 +280,7 @@ export async function discardStagedCard(stagedCardId: string) {
     throw new Error("StagedCard not found");
   }
 
-  await deleteS3Keys([deleted.frontS3Key, deleted.backS3Key]);
+  await mediaStore.deleteKeys([deleted.frontS3Key, deleted.backS3Key]);
 
   const [counts] = await db
     .select({
@@ -309,7 +307,10 @@ export async function discardStagedCard(stagedCardId: string) {
   return deleted;
 }
 
-export async function deleteImportBatch(batchId: string) {
+export async function deleteImportBatch(
+  batchId: string,
+  mediaStore: CardMediaStore = defaultCardMediaStore,
+) {
   const cards = await db
     .select({
       frontS3Key: stagedCards.frontS3Key,
@@ -327,11 +328,16 @@ export async function deleteImportBatch(batchId: string) {
     throw new Error("ImportBatch not found");
   }
 
-  await deleteS3Keys(cards.flatMap((c) => [c.frontS3Key, c.backS3Key]));
+  await mediaStore.deleteKeys(
+    cards.flatMap((c) => [c.frontS3Key, c.backS3Key]),
+  );
   return deleted;
 }
 
-export async function commitImportBatch(batchId: string): Promise<{
+export async function commitImportBatch(
+  batchId: string,
+  mediaStore: CardMediaStore = defaultCardMediaStore,
+): Promise<{
   committedCount: number;
 }> {
   const [batch] = await db
@@ -360,119 +366,44 @@ export async function commitImportBatch(batchId: string): Promise<{
     );
   }
 
-  const copiedKeys: string[] = [];
-  const stagingKeysToDelete: string[] = [];
-  const supersededKeys: string[] = [];
+  const mediaTx = mediaStore.begin();
 
   try {
     await db.transaction(async (tx) => {
       for (const staged of rows) {
-        const blueprint =
-          staged.matchedBlueprintId != null
-            ? await findBlueprintById(staged.matchedBlueprintId)
-            : null;
-
-        const gameId = blueprint?.gameId ?? DEFAULT_GAME_ID;
-        const cardName = (
-          blueprint?.nameEn ??
-          staged.detectedName ??
-          ""
-        ).trim();
-        const setNumber = (
-          blueprint
-            ? `${blueprint.expansionCode.toUpperCase()}-${blueprint.collectorNumber}`
-            : (staged.detectedSetNumber ?? "")
-        ).trim();
-        const rarity =
-          (blueprint?.rarity ?? staged.detectedRarity ?? "").trim() || "Common";
-        const condition = normalizeCondition(staged.condition);
-        const language = normalizeLanguage(staged.detectedLanguage);
-        const quantity = Math.max(1, staged.quantity);
-
-        if (!cardName) {
+        if (
+          staged.matchedBlueprintId == null &&
+          !staged.detectedName?.trim()
+        ) {
           throw new Error(
             `StagedCard ${staged.sourceFilename} #${staged.slotIndex + 1} is missing a card name`,
           );
         }
-        if (!blueprint && !setNumber) {
+        if (
+          staged.matchedBlueprintId == null &&
+          !staged.detectedSetNumber?.trim()
+        ) {
           throw new Error(
-            `StagedCard ${cardName} is missing a set number (or link a Blueprint)`,
+            `StagedCard ${staged.detectedName?.trim()} is missing a set number (or link a Blueprint)`,
           );
         }
 
-        await tx
-          .insert(games)
-          .values({ id: gameId, name: DEFAULT_GAME_NAME })
-          .onConflictDoNothing({ target: games.id });
+        const { blueprint, language } = await upsertCardCopy(
+          {
+            blueprintId: staged.matchedBlueprintId,
+            name: staged.detectedName ?? undefined,
+            setNumber: staged.detectedSetNumber ?? undefined,
+            rarity: staged.detectedRarity ?? undefined,
+            condition: staged.condition,
+            language: staged.detectedLanguage ?? undefined,
+            quantity: staged.quantity,
+            frontStagingKey: staged.frontS3Key,
+            backStagingKey: staged.backS3Key,
+          },
+          { tx, mediaTx, mediaStore },
+        );
 
-        const card = await upsertCardRow(tx, gameId, cardName);
-
-        const scanUuid = crypto.randomUUID();
-        let nextFrontKey: string | null = null;
-        if (staged.frontS3Key) {
-          nextFrontKey = await copyObject(
-            staged.frontS3Key,
-            cardKey(card.id, scanUuid, "front"),
-          );
-          copiedKeys.push(nextFrontKey);
-          stagingKeysToDelete.push(staged.frontS3Key);
-        }
-        let nextBackKey: string | null = null;
-        if (staged.backS3Key) {
-          nextBackKey = await copyObject(
-            staged.backS3Key,
-            cardKey(card.id, scanUuid, "back"),
-          );
-          copiedKeys.push(nextBackKey);
-          stagingKeysToDelete.push(staged.backS3Key);
-        }
-
-        const [existingCopy] = await tx
-          .select()
-          .from(cardCopies)
-          .where(
-            buildCardCopyMatchWhere({
-              blueprintId: blueprint?.id ?? null,
-              cardId: card.id,
-              setNumber,
-              rarity,
-              condition,
-              language,
-            }),
-          )
-          .limit(1);
-
-        if (existingCopy) {
-          if (nextFrontKey && existingCopy.frontS3Key) {
-            supersededKeys.push(existingCopy.frontS3Key);
-          }
-          if (nextBackKey && existingCopy.backS3Key) {
-            supersededKeys.push(existingCopy.backS3Key);
-          }
-
-          await tx
-            .update(cardCopies)
-            .set({
-              quantity: existingCopy.quantity + quantity,
-              frontS3Key: nextFrontKey ?? existingCopy.frontS3Key,
-              backS3Key: nextBackKey ?? existingCopy.backS3Key,
-            })
-            .where(eq(cardCopies.id, existingCopy.id));
-        } else {
-          await tx.insert(cardCopies).values({
-            cardId: card.id,
-            blueprintId: blueprint?.id ?? null,
-            setNumber,
-            rarity,
-            condition,
-            language,
-            quantity,
-            frontS3Key: nextFrontKey,
-            backS3Key: nextBackKey,
-          });
-        }
-
-        if (blueprint && staged.detectedName && staged.detectedName.trim()) {
+        if (blueprint && staged.detectedName?.trim()) {
           const localizedPatch = JSON.stringify({
             [language]: staged.detectedName.trim(),
           });
@@ -488,13 +419,14 @@ export async function commitImportBatch(batchId: string): Promise<{
       await tx
         .update(importBatches)
         .set({ status: "completed" })
-        .where(and(eq(importBatches.id, batchId)));
+        .where(eq(importBatches.id, batchId));
     });
+
+    await mediaTx.commit();
   } catch (err) {
-    await deleteS3Keys(copiedKeys);
+    await mediaTx.rollback();
     throw err;
   }
 
-  await deleteS3Keys([...stagingKeysToDelete, ...supersededKeys]);
   return { committedCount: rows.length };
 }

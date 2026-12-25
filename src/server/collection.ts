@@ -1,26 +1,31 @@
 import { and, asc, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import { db } from "~/db";
 import {
-  CARD_CONDITIONS,
   cardCopies,
   cards,
   ctBlueprints,
   games,
-  type CardCondition,
 } from "~/db/schema";
-import { imageProxyUrl } from "~/lib/s3";
-import { findBlueprintById } from "./blueprints";
-import { deleteS3Keys, encodeCardWebp, uploadCardScanPair } from "./media";
 import {
   DEFAULT_GAME_ID,
   DEFAULT_GAME_NAME,
-  DEFAULT_LANGUAGE,
-} from "~/lib/contants";
+  normalizeCondition,
+  normalizeLanguage,
+  type CardCondition,
+} from "~/lib/card-constants";
+import { findBlueprintById } from "./blueprints";
+import {
+  defaultCardMediaStore,
+  imageProxyUrl,
+  isLocalMediaUrl,
+  type CardMediaStore,
+  type MediaTransaction,
+} from "./card-media";
 
 export type { BlueprintSearchResult } from "./blueprints";
 export { searchBlueprints } from "./blueprints";
 
-export const DEFAULT_CONDITION: CardCondition = "Near Mint";
+export type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export interface UpsertCardCopyInput {
   blueprintId?: number | null;
@@ -32,6 +37,14 @@ export interface UpsertCardCopyInput {
   quantity?: number;
   frontBuffer?: Buffer | null;
   backBuffer?: Buffer | null;
+  frontStagingKey?: string | null;
+  backStagingKey?: string | null;
+}
+
+export interface UpsertCardCopyOptions {
+  tx?: DbTransaction;
+  mediaTx?: MediaTransaction;
+  mediaStore?: CardMediaStore;
 }
 
 export interface CardSummary {
@@ -96,20 +109,7 @@ export interface UpdateCardCopyInput {
   cachedPriceCents?: number | null;
 }
 
-export function normalizeCondition(value?: string | null): CardCondition {
-  const trimmed = value?.trim();
-  if (trimmed && (CARD_CONDITIONS as readonly string[]).includes(trimmed)) {
-    return trimmed as CardCondition;
-  }
-  return DEFAULT_CONDITION;
-}
-
-export function normalizeLanguage(value?: string | null): string {
-  const trimmed = value?.trim().toLowerCase();
-  return trimmed && trimmed.length > 0 ? trimmed : DEFAULT_LANGUAGE;
-}
-
-export function buildCardCopyMatchWhere(params: {
+function buildCardCopyMatchWhere(params: {
   blueprintId: number | null;
   cardId: number;
   setNumber: string;
@@ -139,7 +139,7 @@ export function buildCardCopyMatchWhere(params: {
     : base;
 }
 
-export async function upsertCardRow(
+async function upsertCardRow(
   executor: Pick<typeof db, "insert">,
   gameId: number,
   name: string,
@@ -166,7 +166,11 @@ async function deleteOrphanCardIfEmpty(cardId: number) {
   }
 }
 
-export async function upsertCardCopy(input: UpsertCardCopyInput) {
+export async function upsertCardCopy(
+  input: UpsertCardCopyInput,
+  options: UpsertCardCopyOptions = {},
+) {
+  const mediaStore = options.mediaStore ?? defaultCardMediaStore;
   const condition = normalizeCondition(input.condition);
   const language = normalizeLanguage(input.language);
   const quantity = Math.max(1, Math.floor(input.quantity ?? 1));
@@ -193,79 +197,100 @@ export async function upsertCardCopy(input: UpsertCardCopyInput) {
     throw new Error("Set number is required for freeform entries");
   }
 
-  const [frontWebp, backWebp] = await Promise.all([
-    input.frontBuffer ? encodeCardWebp(input.frontBuffer) : null,
-    input.backBuffer ? encodeCardWebp(input.backBuffer) : null,
-  ]);
+  const runInTransaction = async (
+    tx: DbTransaction,
+    mediaTx: MediaTransaction,
+  ) => {
+    await tx
+      .insert(games)
+      .values({ id: gameId, name: DEFAULT_GAME_NAME })
+      .onConflictDoNothing({ target: games.id });
 
-  const uploadedKeys: string[] = [];
-  const supersededKeys: string[] = [];
+    const card = await upsertCardRow(tx, gameId, cardName);
 
-  try {
-    const result = await db.transaction(async (tx) => {
-      await tx
-        .insert(games)
-        .values({ id: gameId, name: DEFAULT_GAME_NAME })
-        .onConflictDoNothing({ target: games.id });
+    const scans =
+      input.frontStagingKey || input.backStagingKey
+        ? await mediaTx.promoteStagedScanPair(
+            card.id,
+            input.frontStagingKey,
+            input.backStagingKey,
+          )
+        : input.frontBuffer || input.backBuffer
+          ? await mediaTx.uploadCardScanPair(
+              card.id,
+              input.frontBuffer,
+              input.backBuffer,
+            )
+          : { frontKey: null, backKey: null };
 
-      const card = await upsertCardRow(tx, gameId, cardName);
-      const scans = await uploadCardScanPair(card.id, frontWebp, backWebp);
-      uploadedKeys.push(...scans.uploadedKeys);
-
-      const [existing] = await tx
-        .select()
-        .from(cardCopies)
-        .where(
-          buildCardCopyMatchWhere({
-            blueprintId: blueprint?.id ?? null,
-            cardId: card.id,
-            setNumber,
-            rarity,
-            condition,
-            language,
-          }),
-        )
-        .limit(1);
-
-      if (existing) {
-        if (scans.frontKey) supersededKeys.push(existing.frontS3Key ?? "");
-        if (scans.backKey) supersededKeys.push(existing.backS3Key ?? "");
-
-        const [updated] = await tx
-          .update(cardCopies)
-          .set({
-            quantity: existing.quantity + quantity,
-            frontS3Key: scans.frontKey ?? existing.frontS3Key,
-            backS3Key: scans.backKey ?? existing.backS3Key,
-          })
-          .where(eq(cardCopies.id, existing.id))
-          .returning();
-
-        return { card, copy: updated, merged: true };
-      }
-
-      const [inserted] = await tx
-        .insert(cardCopies)
-        .values({
-          cardId: card.id,
+    const [existing] = await tx
+      .select()
+      .from(cardCopies)
+      .where(
+        buildCardCopyMatchWhere({
           blueprintId: blueprint?.id ?? null,
+          cardId: card.id,
           setNumber,
           rarity,
           condition,
           language,
-          quantity,
-          frontS3Key: scans.frontKey,
-          backS3Key: scans.backKey,
+        }),
+      )
+      .limit(1);
+
+    if (existing) {
+      mediaTx.markSuperseded(
+        scans.frontKey ? existing.frontS3Key : null,
+        scans.backKey ? existing.backS3Key : null,
+      );
+
+      const [updated] = await tx
+        .update(cardCopies)
+        .set({
+          quantity: existing.quantity + quantity,
+          frontS3Key: scans.frontKey ?? existing.frontS3Key,
+          backS3Key: scans.backKey ?? existing.backS3Key,
         })
+        .where(eq(cardCopies.id, existing.id))
         .returning();
 
-      return { card, copy: inserted, merged: false };
-    });
+      return { card, copy: updated, merged: true, blueprint, language };
+    }
 
-    await deleteS3Keys(supersededKeys);
+    const [inserted] = await tx
+      .insert(cardCopies)
+      .values({
+        cardId: card.id,
+        blueprintId: blueprint?.id ?? null,
+        setNumber,
+        rarity,
+        condition,
+        language,
+        quantity,
+        frontS3Key: scans.frontKey,
+        backS3Key: scans.backKey,
+      })
+      .returning();
+
+    return { card, copy: inserted, merged: false, blueprint, language };
+  };
+
+  const ownsMediaTx = !options.mediaTx;
+  const mediaTx = options.mediaTx ?? mediaStore.begin();
+
+  try {
+    const result = options.tx
+      ? await runInTransaction(options.tx, mediaTx)
+      : await db.transaction((tx) => runInTransaction(tx, mediaTx));
+
+    if (ownsMediaTx) {
+      await mediaTx.commit();
+    }
     return result;
   } catch (err) {
-    await deleteS3Keys(uploadedKeys);
+    if (ownsMediaTx) {
+      await mediaTx.rollback();
+    }
     throw err;
   }
 }
@@ -377,7 +402,7 @@ export async function listCards(filters: ListCardsFilters = {}) {
     } else if (
       row.frontS3Key &&
       group.thumbnailUrl &&
-      !group.thumbnailUrl.startsWith("/api/img/")
+      !isLocalMediaUrl(group.thumbnailUrl)
     ) {
       group.thumbnailUrl = imageProxyUrl(row.frontS3Key);
     }
@@ -623,6 +648,7 @@ export async function updateCardCopyImages(
   copyId: number,
   frontBuffer: Buffer | null,
   backBuffer: Buffer | null,
+  mediaStore: CardMediaStore = defaultCardMediaStore,
 ) {
   const [existing] = await db
     .select()
@@ -633,13 +659,14 @@ export async function updateCardCopyImages(
   if (!existing) throw new Error("CardCopy not found");
   if (!frontBuffer && !backBuffer) return existing;
 
-  const [frontWebp, backWebp] = await Promise.all([
-    frontBuffer ? encodeCardWebp(frontBuffer) : null,
-    backBuffer ? encodeCardWebp(backBuffer) : null,
-  ]);
-
-  const scans = await uploadCardScanPair(existing.cardId, frontWebp, backWebp);
+  const mediaTx = mediaStore.begin();
   try {
+    const scans = await mediaTx.uploadCardScanPair(
+      existing.cardId,
+      frontBuffer,
+      backBuffer,
+    );
+
     const [updated] = await db
       .update(cardCopies)
       .set({
@@ -649,19 +676,22 @@ export async function updateCardCopyImages(
       .where(eq(cardCopies.id, copyId))
       .returning();
 
-    const superseded = [
+    mediaTx.markSuperseded(
       scans.frontKey ? existing.frontS3Key : null,
       scans.backKey ? existing.backS3Key : null,
-    ];
-    await deleteS3Keys(superseded);
+    );
+    await mediaTx.commit();
     return updated;
   } catch (err) {
-    await deleteS3Keys(scans.uploadedKeys);
+    await mediaTx.rollback();
     throw err;
   }
 }
 
-export async function deleteCardCopy(copyId: number) {
+export async function deleteCardCopy(
+  copyId: number,
+  mediaStore: CardMediaStore = defaultCardMediaStore,
+) {
   const [deleted] = await db
     .delete(cardCopies)
     .where(eq(cardCopies.id, copyId))
@@ -669,7 +699,7 @@ export async function deleteCardCopy(copyId: number) {
 
   if (!deleted) return null;
 
-  await deleteS3Keys([deleted.frontS3Key, deleted.backS3Key]);
+  await mediaStore.deleteKeys([deleted.frontS3Key, deleted.backS3Key]);
   await deleteOrphanCardIfEmpty(deleted.cardId);
   return deleted;
 }

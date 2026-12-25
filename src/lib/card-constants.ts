@@ -1,3 +1,7 @@
+export const DEFAULT_GAME_ID = 4
+export const DEFAULT_GAME_NAME = 'Yu-Gi-Oh!'
+export const DEFAULT_LANGUAGE = 'it'
+
 export const CARD_CONDITIONS = [
   'Near Mint',
   'Slightly Played',
@@ -8,6 +12,21 @@ export const CARD_CONDITIONS = [
 ] as const
 
 export type CardCondition = (typeof CARD_CONDITIONS)[number]
+
+export const DEFAULT_CONDITION: CardCondition = 'Near Mint'
+
+export function normalizeCondition(value?: string | null): CardCondition {
+  const trimmed = value?.trim()
+  if (trimmed && (CARD_CONDITIONS as readonly string[]).includes(trimmed)) {
+    return trimmed as CardCondition
+  }
+  return DEFAULT_CONDITION
+}
+
+export function normalizeLanguage(value?: string | null): string {
+  const trimmed = value?.trim().toLowerCase()
+  return trimmed && trimmed.length > 0 ? trimmed : DEFAULT_LANGUAGE
+}
 
 export const CARD_RARITIES = [
   'Common',

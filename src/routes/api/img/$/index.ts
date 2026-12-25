@@ -1,27 +1,5 @@
-import { Readable } from 'node:stream'
 import { createFileRoute } from '@tanstack/react-router'
-import { getObjectStream } from '~/lib/s3'
-
-function toWebStream(body: unknown): ReadableStream<Uint8Array> {
-  if (
-    body &&
-    typeof body === 'object' &&
-    'transformToWebStream' in body &&
-    typeof (body as { transformToWebStream: unknown }).transformToWebStream ===
-      'function'
-  ) {
-    return (
-      body as { transformToWebStream: () => ReadableStream<Uint8Array> }
-    ).transformToWebStream()
-  }
-  if (body instanceof Readable) {
-    return Readable.toWeb(body) as ReadableStream<Uint8Array>
-  }
-  if (body instanceof ReadableStream) {
-    return body
-  }
-  throw new Error('Unsupported S3 response body stream')
-}
+import { defaultCardMediaStore } from '~/server/card-media'
 
 export const Route = createFileRoute('/api/img/$/')({
   server: {
@@ -33,43 +11,25 @@ export const Route = createFileRoute('/api/img/$/')({
         }
 
         try {
-          const object = await getObjectStream(key)
-          if (!object.Body) {
+          const media = await defaultCardMediaStore.getStream(key)
+          if (!media) {
             return new Response('Not found', { status: 404 })
           }
 
           const headers = new Headers({
-            'Content-Type': 'image/webp',
+            'Content-Type': media.contentType,
             'Cache-Control': 'public, max-age=31536000, immutable',
           })
-          if (typeof object.ContentLength === 'number') {
-            headers.set('Content-Length', String(object.ContentLength))
+          if (typeof media.contentLength === 'number') {
+            headers.set('Content-Length', String(media.contentLength))
           }
 
-          return new Response(toWebStream(object.Body), {
+          return new Response(media.stream, {
             status: 200,
             headers,
           })
         } catch (err) {
-          const name =
-            err && typeof err === 'object' && 'name' in err
-              ? String((err as { name: unknown }).name)
-              : ''
-          const statusCode =
-            err &&
-            typeof err === 'object' &&
-            '$metadata' in err &&
-            typeof (err as { $metadata?: { httpStatusCode?: number } })
-              .$metadata?.httpStatusCode === 'number'
-              ? (err as { $metadata: { httpStatusCode: number } }).$metadata
-                  .httpStatusCode
-              : 500
-
-          if (name === 'NoSuchKey' || statusCode === 404) {
-            return new Response('Not found', { status: 404 })
-          }
-
-          console.error('Error streaming S3 object:', key, err)
+          console.error('Error streaming media object:', key, err)
           return new Response('Failed to load image', { status: 500 })
         }
       },
