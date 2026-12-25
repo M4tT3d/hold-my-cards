@@ -3,10 +3,11 @@ import {
   IconLayoutGrid,
   IconList,
   IconPlus,
+  IconRefresh,
   IconSearch,
   IconX,
 } from "@tabler/icons-react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { CardsGrid, CardsLedger } from "~/components/CollectionViews";
@@ -37,12 +38,18 @@ import {
 } from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
 import { useDebouncedValue } from "~/hooks/use-debounced-value";
-import { getAllCards } from "~/lib/api/cards";
+import { getAllCards, refreshStalePricesFn } from "~/lib/api/cards";
 import { formatPriceCents } from "~/lib/card-constants";
 
 const ALL_VALUE = "__all__";
 
 export const Route = createFileRoute("/cards/")({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { q?: string; focus?: string } => ({
+    ...(typeof search.q === "string" ? { q: search.q } : {}),
+    ...(typeof search.focus === "string" ? { focus: search.focus } : {}),
+  }),
   component: CardsPage,
 });
 
@@ -82,6 +89,7 @@ function FacetSelect({
 }
 
 function CardsPage() {
+  const queryClient = useQueryClient();
   const [searchInput, setSearchInput] = useState("");
   const debouncedSearch = useDebouncedValue(searchInput, 200).trim();
   const [rarity, setRarity] = useState("");
@@ -103,6 +111,13 @@ function CardsPage() {
           sort,
         },
       }),
+  });
+
+  const refreshMutation = useMutation({
+    mutationFn: () => refreshStalePricesFn(),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["cards"] });
+    },
   });
 
   const data = cardsQuery.data;
@@ -178,6 +193,22 @@ function CardsPage() {
                 Ledger
               </Button>
             </div>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={refreshMutation.isPending}
+              onClick={() => refreshMutation.mutate()}
+            >
+              <IconRefresh
+                data-icon="inline-start"
+                className={refreshMutation.isPending ? "animate-spin" : ""}
+              />
+              {refreshMutation.isPending
+                ? "Refreshing prices..."
+                : "Refresh stale prices"}
+            </Button>
 
             <Button onClick={() => setAddOpen(true)}>
               <IconPlus data-icon="inline-start" />
@@ -268,15 +299,17 @@ function CardsPage() {
       {cardsQuery.isLoading && (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
           {Array.from({ length: 10 }).map((_, i) => (
-            <Skeleton key={i} className="aspect-[3/4]" />
+            <Skeleton key={i} className="aspect-3/4" />
           ))}
         </div>
       )}
 
-      {cardsQuery.isError && (
+      {(cardsQuery.isError || refreshMutation.isError) && (
         <Alert variant="destructive">
           <IconAlertCircle />
-          <AlertDescription>{cardsQuery.error.message}</AlertDescription>
+          <AlertDescription>
+            {(cardsQuery.error ?? refreshMutation.error)?.message}
+          </AlertDescription>
         </Alert>
       )}
 
@@ -296,6 +329,22 @@ function CardsPage() {
                 Clear filters
               </Button>
             )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={refreshMutation.isPending}
+              onClick={() => refreshMutation.mutate()}
+            >
+              <IconRefresh
+                data-icon="inline-start"
+                className={refreshMutation.isPending ? "animate-spin" : ""}
+              />
+              {refreshMutation.isPending
+                ? "Refreshing prices..."
+                : "Refresh stale prices"}
+            </Button>
+
             <Button onClick={() => setAddOpen(true)}>
               <IconPlus data-icon="inline-start" />
               Add Card

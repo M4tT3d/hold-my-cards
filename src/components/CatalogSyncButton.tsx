@@ -10,35 +10,37 @@ export function CatalogSyncButton() {
     mutationFn: () => syncCatalogFn(),
   });
 
+  const label = mutation.isPending
+    ? "Syncing CardTrader catalog…"
+    : mutation.isSuccess
+      ? `Synced ${mutation.data.blueprintsUpserted.toLocaleString()} blueprints`
+      : mutation.isError
+        ? mutation.error.message
+        : "Update CardTrader catalog";
+
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-1.5">
       {mutation.isSuccess && (
-        <Badge variant="secondary">
+        <Badge variant="secondary" className="hidden xl:inline-flex">
           <IconCheck data-icon="inline-start" />
-          Synced {mutation.data.blueprintsUpserted.toLocaleString()} blueprints (
-          {mutation.data.expansionsProcessed} expansions)
+          {mutation.data.blueprintsUpserted.toLocaleString()} blueprints
         </Badge>
       )}
       {mutation.isError && (
-        <Badge variant="destructive">
+        <Badge variant="destructive" className="hidden xl:inline-flex">
           <IconAlertCircle data-icon="inline-start" />
-          {mutation.error.message}
+          Sync failed
         </Badge>
       )}
       <Button
-        variant="outline"
-        size="sm"
+        variant="ghost"
+        size="icon"
         disabled={mutation.isPending}
         onClick={() => mutation.mutate()}
+        title={label}
+        aria-label={label}
       >
-        {mutation.isPending ? (
-          <Spinner data-icon="inline-start" />
-        ) : (
-          <IconRefresh data-icon="inline-start" />
-        )}
-        {mutation.isPending
-          ? "Syncing Catalog..."
-          : "Update CardTrader Catalog"}
+        {mutation.isPending ? <Spinner /> : <IconRefresh className="size-4" />}
       </Button>
     </div>
   );
