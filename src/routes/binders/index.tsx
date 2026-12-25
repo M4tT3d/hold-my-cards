@@ -45,14 +45,8 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "~/components/ui/table";
+import { DataTable, type DataTableFeatures } from "~/components/ui/data-table";
+import { createColumnHelper } from "@tanstack/react-table";
 import {
   createBinderFn,
   deleteBinderFn,
@@ -468,79 +462,12 @@ function BindersPage() {
       )}
 
       {allBinders.length > 0 && viewMode === "list" && (
-        <div className="overflow-hidden rounded-lg border border-border bg-card">
-          <Table>
-            <TableHeader>
-              <TableRow className="bg-muted/60">
-                <TableHead>Name</TableHead>
-                <TableHead className="text-right">Cards</TableHead>
-                <TableHead className="text-right">Value</TableHead>
-                <TableHead>Updated</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filtered.map((binder) => (
-                <TableRow key={binder.id}>
-                  <TableCell>
-                    <Link
-                      to="/binders/$binderId"
-                      params={{ binderId: binder.id }}
-                      className="flex items-center gap-2.5 font-semibold text-foreground no-underline hover:text-[var(--color-accent)]"
-                    >
-                      <span
-                        className="size-3 rounded-full shrink-0"
-                        style={{ backgroundColor: binder.color }}
-                      />
-                      <span>{binder.name}</span>
-                      {binder.isLocked && (
-                        <IconLock className="size-3.5 text-muted-foreground" />
-                      )}
-                    </Link>
-                  </TableCell>
-                  <TableCell className="text-right num">
-                    {binder.cardCount}
-                  </TableCell>
-                  <TableCell className="text-right num font-semibold text-[var(--color-price)]">
-                    {formatPriceCents(binder.estimatedValueCents)}
-                  </TableCell>
-                  <TableCell className="text-muted-foreground text-xs">
-                    {formatDateShort(binder.updatedAt)}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <div className="inline-flex items-center gap-1">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => setEditingBinder(binder)}
-                        aria-label="Edit details"
-                      >
-                        <IconEdit className="size-4" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => duplicateMutation.mutate(binder.id)}
-                        aria-label="Duplicate binder"
-                      >
-                        <IconCopy className="size-4" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="text-destructive"
-                        onClick={() => handleDelete(binder)}
-                        aria-label="Delete binder"
-                      >
-                        <IconTrash className="size-4" />
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+        <BindersDataTable
+          binders={filtered}
+          onEdit={(b) => setEditingBinder(b)}
+          onDuplicate={(id) => duplicateMutation.mutate(id)}
+          onDelete={handleDelete}
+        />
       )}
 
       <CreateBinderDialog
@@ -564,6 +491,122 @@ function BindersPage() {
         />
       )}
     </main>
+  );
+}
+
+const binderColumnHelper = createColumnHelper<
+  DataTableFeatures,
+  BinderSummary
+>();
+
+function BindersDataTable({
+  binders,
+  onEdit,
+  onDuplicate,
+  onDelete,
+}: {
+  binders: BinderSummary[];
+  onEdit: (b: BinderSummary) => void;
+  onDuplicate: (id: string) => void;
+  onDelete: (b: BinderSummary) => void;
+}) {
+  const columns = useMemo(
+    () =>
+      binderColumnHelper.columns([
+        binderColumnHelper.accessor("name", {
+          header: "Name",
+          cell: ({ row }) => {
+            const binder = row.original;
+            return (
+              <Link
+                to="/binders/$binderId"
+                params={{ binderId: binder.id }}
+                className="flex items-center gap-2.5 font-semibold text-foreground no-underline hover:text-[var(--color-accent)]"
+              >
+                <span
+                  className="size-3 rounded-full shrink-0"
+                  style={{ backgroundColor: binder.color }}
+                />
+                <span>{binder.name}</span>
+                {binder.isLocked && (
+                  <IconLock className="size-3.5 text-muted-foreground" />
+                )}
+              </Link>
+            );
+          },
+        }),
+        binderColumnHelper.accessor("cardCount", {
+          header: "Cards",
+          meta: { align: "right" },
+          cell: ({ row }) => (
+            <span className="num">{row.original.cardCount}</span>
+          ),
+        }),
+        binderColumnHelper.accessor("estimatedValueCents", {
+          header: "Value",
+          meta: { align: "right" },
+          cell: ({ row }) => (
+            <span className="num font-semibold text-[var(--color-price)]">
+              {formatPriceCents(row.original.estimatedValueCents)}
+            </span>
+          ),
+        }),
+        binderColumnHelper.accessor("updatedAt", {
+          header: "Updated",
+          cell: ({ row }) => (
+            <span className="text-muted-foreground text-xs">
+              {formatDateShort(row.original.updatedAt)}
+            </span>
+          ),
+        }),
+        binderColumnHelper.display({
+          id: "actions",
+          header: "Actions",
+          enableSorting: false,
+          meta: { align: "right" },
+          cell: ({ row }) => {
+            const binder = row.original;
+            return (
+              <div className="inline-flex items-center gap-1">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => onEdit(binder)}
+                  aria-label="Edit details"
+                >
+                  <IconEdit className="size-4" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => onDuplicate(binder.id)}
+                  aria-label="Duplicate binder"
+                >
+                  <IconCopy className="size-4" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="text-destructive"
+                  onClick={() => onDelete(binder)}
+                  aria-label="Delete binder"
+                >
+                  <IconTrash className="size-4" />
+                </Button>
+              </div>
+            );
+          },
+        }),
+      ]),
+    [onEdit, onDuplicate, onDelete],
+  );
+
+  return (
+    <DataTable
+      columns={columns}
+      data={binders}
+      emptyMessage="No binders match your search."
+    />
   );
 }
 

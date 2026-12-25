@@ -1,16 +1,60 @@
 import { Link } from "@tanstack/react-router";
+import { createColumnHelper } from "@tanstack/react-table";
 import { RarityBadges } from "~/components/RarityBadges";
 import { Card, CardContent } from "~/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "~/components/ui/table";
+import { DataTable, type DataTableFeatures } from "~/components/ui/data-table";
 import { formatPriceCents } from "~/lib/card-constants";
 import type { CardSummary } from "~/server/collection";
+
+const cardColumnHelper = createColumnHelper<DataTableFeatures, CardSummary>();
+
+const cardsLedgerColumns = cardColumnHelper.columns([
+  cardColumnHelper.accessor("name", {
+    header: "Card",
+    cell: ({ row }) => {
+      const card = row.original;
+      return (
+        <Link
+          to="/cards/$cardId"
+          params={{ cardId: String(card.id) }}
+          className="flex items-center gap-3 font-heading font-semibold text-foreground no-underline hover:text-[var(--color-accent)]"
+        >
+          {card.thumbnailUrl ? (
+            <img
+              src={card.thumbnailUrl}
+              alt=""
+              loading="lazy"
+              className="h-10 w-7 rounded-sm object-cover border border-border shrink-0"
+            />
+          ) : (
+            <span className="h-10 w-7 rounded-sm bg-muted border border-border shrink-0" />
+          )}
+          <span>{card.name}</span>
+        </Link>
+      );
+    },
+  }),
+  cardColumnHelper.display({
+    id: "rarities",
+    header: "Rarities",
+    enableSorting: false,
+    cell: ({ row }) => <RarityBadges rarities={row.original.rarities} />,
+  }),
+  cardColumnHelper.accessor("totalQuantity", {
+    header: "Qty",
+    meta: { align: "right" },
+    cell: ({ row }) => <span className="num">{row.original.totalQuantity}</span>,
+  }),
+  cardColumnHelper.accessor("estimatedValueCents", {
+    header: "Est. Value",
+    meta: { align: "right" },
+    cell: ({ row }) => (
+      <span className="num font-semibold text-[var(--color-price)]">
+        {formatPriceCents(row.original.estimatedValueCents)}
+      </span>
+    ),
+  }),
+]);
 
 export function CardsGrid({ cards }: { cards: CardSummary[] }) {
   return (
@@ -64,51 +108,10 @@ export function CardsGrid({ cards }: { cards: CardSummary[] }) {
 
 export function CardsLedger({ cards }: { cards: CardSummary[] }) {
   return (
-    <div className="overflow-hidden rounded-lg border border-border bg-card">
-      <Table>
-        <TableHeader>
-          <TableRow className="bg-muted/60">
-            <TableHead>Card</TableHead>
-            <TableHead>Rarities</TableHead>
-            <TableHead className="text-right">Qty</TableHead>
-            <TableHead className="text-right">Est. Value</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {cards.map((card) => (
-            <TableRow key={card.id}>
-              <TableCell>
-                <Link
-                  to="/cards/$cardId"
-                  params={{ cardId: String(card.id) }}
-                  className="flex items-center gap-3 font-heading font-semibold text-foreground no-underline hover:text-[var(--color-accent)]"
-                >
-                  {card.thumbnailUrl ? (
-                    <img
-                      src={card.thumbnailUrl}
-                      alt=""
-                      loading="lazy"
-                      className="h-10 w-7 rounded-sm object-cover border border-border shrink-0"
-                    />
-                  ) : (
-                    <span className="h-10 w-7 rounded-sm bg-muted border border-border shrink-0" />
-                  )}
-                  <span>{card.name}</span>
-                </Link>
-              </TableCell>
-              <TableCell>
-                <RarityBadges rarities={card.rarities} />
-              </TableCell>
-              <TableCell className="text-right num">
-                {card.totalQuantity}
-              </TableCell>
-              <TableCell className="text-right num font-semibold text-[var(--color-price)]">
-                {formatPriceCents(card.estimatedValueCents)}
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+    <DataTable
+      columns={cardsLedgerColumns}
+      data={cards}
+      emptyMessage="No cards found."
+    />
   );
 }
