@@ -26,18 +26,18 @@ import {
 } from "~/components/ui/select";
 import {
   createImportBatchFn,
-  ingestBinderPageFn,
+  ingestImportSheetFn,
   listOpenBatchesFn,
   startBatchProcessingFn,
 } from "~/lib/api/import";
 import {
   computeSlotPctRects,
   DEFAULT_GRID_CALIBRATION,
-  pairBinderFiles,
-  type BinderFolderSummary,
+  pairImportSheetFiles,
   type FlipMode,
   type GridCalibration,
-} from "~/lib/binder-grid";
+  type ImportSheetFolderSummary,
+} from "~/lib/import-sheet-grid";
 
 const PRESET_STORAGE_KEY = "hmc:binder-grid-preset-v1";
 
@@ -55,7 +55,7 @@ function loadSavedCalibration(): GridCalibration {
 export function BatchImportTab() {
   const queryClient = useQueryClient();
   const folderInputRef = useRef<HTMLInputElement | null>(null);
-  const [summary, setSummary] = useState<BinderFolderSummary | null>(null);
+  const [summary, setSummary] = useState<ImportSheetFolderSummary | null>(null);
   const [cropMode, setCropMode] = useState<"manual" | "vlm">("manual");
   const [calibration, setCalibration] = useState<GridCalibration>(loadSavedCalibration);
   const [presetSaved, setPresetSaved] = useState(false);
@@ -138,7 +138,7 @@ export function BatchImportTab() {
         formData.set("front", page.front);
         if (page.back) formData.set("back", page.back);
 
-        const res = await ingestBinderPageFn({ data: formData });
+        const res = await ingestImportSheetFn({ data: formData });
         totalStaged += res.stagedCount;
         totalSkipped += res.skippedBlankCount;
 
@@ -244,7 +244,7 @@ export function BatchImportTab() {
               className="hidden"
               onChange={(e) => {
                 const files = e.target.files ? Array.from(e.target.files) : [];
-                setSummary(files.length > 0 ? pairBinderFiles(files) : null);
+                setSummary(files.length > 0 ? pairImportSheetFiles(files) : null);
                 setCompletedBatch(null);
                 setError(null);
               }}

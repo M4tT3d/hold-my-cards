@@ -1,21 +1,20 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { DEFAULT_GRID_CALIBRATION } from "~/lib/binder-grid";
-import { createImportBatch, ingestBinderPage } from "~/server/slicing";
+import { DEFAULT_GRID_CALIBRATION } from "~/lib/import-sheet-grid";
 import {
   commitImportBatch,
+  createImportBatch,
   deleteImportBatch,
   discardStagedCard,
+  enqueueBatchVlmProcessing,
   getImportBatchDetail,
   getStagedCardDetail,
+  ingestImportSheet,
   listOpenImportBatches,
+  retryStagedCardVlm,
   STAGING_PAGE_SIZE,
   updateStagedCard,
-} from "~/server/staging";
-import {
-  enqueueBatchVlmProcessing,
-  retryStagedCardVlm,
-} from "~/server/vlm";
+} from "~/server/import-batch";
 
 const GridCalibrationSchema = z.object({
   marginTop: z.number().min(0).max(25),
@@ -39,7 +38,7 @@ export const createImportBatchFn = createServerFn({ method: "POST" }).handler(
   async () => createImportBatch(),
 );
 
-export const ingestBinderPageFn = createServerFn({ method: "POST" })
+export const ingestImportSheetFn = createServerFn({ method: "POST" })
   .validator((data: FormData) => {
     if (!(data instanceof FormData)) {
       throw new Error("Expected FormData");
@@ -62,10 +61,10 @@ export const ingestBinderPageFn = createServerFn({ method: "POST" })
     ]);
 
     if (!frontBuffer) {
-      throw new Error("Front BinderPage image is required");
+      throw new Error("Front ImportSheet image is required");
     }
 
-    return ingestBinderPage({
+    return ingestImportSheet({
       batchId,
       filename,
       frontBuffer,

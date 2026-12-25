@@ -1,5 +1,5 @@
 import sharp from "sharp";
-import type { SlotRect } from "~/lib/binder-grid";
+import type { SlotRect } from "~/lib/import-sheet-grid";
 
 const WORK_MAX_DIM = 900;
 const YGO_ASPECT = 86 / 59; // height / width of a standard Yu-Gi-Oh! card

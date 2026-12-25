@@ -38,7 +38,7 @@ import {
   retryStagedCardFn,
   updateStagedCardFn,
 } from "~/lib/api/import";
-import type { StagedCardDetail, StagedCardStub } from "~/server/staging";
+import type { StagedCardDetail, StagedCardStub } from "~/server/import-batch";
 
 const PAGE_SIZE = 100;
 
