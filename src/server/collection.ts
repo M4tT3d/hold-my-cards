@@ -22,9 +22,6 @@ import {
   type MediaTransaction,
 } from "./card-media";
 
-export type { BlueprintSearchResult } from "./blueprints";
-export { searchBlueprints } from "./blueprints";
-
 export type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export interface UpsertCardCopyInput {
@@ -295,30 +292,28 @@ export async function upsertCardCopy(
   }
 }
 
-export async function listCards(filters: ListCardsFilters = {}) {
-  const rows = await db
-    .select({
-      cardId: cards.id,
-      gameId: cards.gameId,
-      cardName: cards.name,
-      cardCreatedAt: cards.createdAt,
-      copyId: cardCopies.id,
-      setNumber: cardCopies.setNumber,
-      rarity: cardCopies.rarity,
-      condition: cardCopies.condition,
-      language: cardCopies.language,
-      quantity: cardCopies.quantity,
-      frontS3Key: cardCopies.frontS3Key,
-      cachedPriceCents: cardCopies.cachedPriceCents,
-      blueprintImageUrl: ctBlueprints.imageUrl,
-      blueprintNameEn: ctBlueprints.nameEn,
-      localizedNames: ctBlueprints.localizedNames,
-    })
-    .from(cards)
-    .innerJoin(cardCopies, eq(cardCopies.cardId, cards.id))
-    .leftJoin(ctBlueprints, eq(ctBlueprints.id, cardCopies.blueprintId))
-    .orderBy(asc(cards.name), asc(cardCopies.id));
+export interface CardCopyQueryRow {
+  cardId: number;
+  gameId: number;
+  cardName: string;
+  cardCreatedAt: Date;
+  copyId: number;
+  setNumber: string;
+  rarity: string;
+  condition: string;
+  language: string;
+  quantity: number;
+  frontS3Key: string | null;
+  cachedPriceCents: number | null;
+  blueprintImageUrl: string | null;
+  blueprintNameEn: string | null;
+  localizedNames: Record<string, string> | null;
+}
 
+export function aggregateCardRows(
+  rows: CardCopyQueryRow[],
+  filters: ListCardsFilters = {},
+) {
   const qLower = filters.q?.trim().toLowerCase() ?? "";
   const rarityFilter = filters.rarity?.trim() ?? "";
   const languageFilter = filters.language?.trim().toLowerCase() ?? "";
@@ -451,6 +446,33 @@ export async function listCards(filters: ListCardsFilters = {}) {
       conditions: Array.from(allConditions),
     },
   };
+}
+
+export async function listCards(filters: ListCardsFilters = {}) {
+  const rows = await db
+    .select({
+      cardId: cards.id,
+      gameId: cards.gameId,
+      cardName: cards.name,
+      cardCreatedAt: cards.createdAt,
+      copyId: cardCopies.id,
+      setNumber: cardCopies.setNumber,
+      rarity: cardCopies.rarity,
+      condition: cardCopies.condition,
+      language: cardCopies.language,
+      quantity: cardCopies.quantity,
+      frontS3Key: cardCopies.frontS3Key,
+      cachedPriceCents: cardCopies.cachedPriceCents,
+      blueprintImageUrl: ctBlueprints.imageUrl,
+      blueprintNameEn: ctBlueprints.nameEn,
+      localizedNames: ctBlueprints.localizedNames,
+    })
+    .from(cards)
+    .innerJoin(cardCopies, eq(cardCopies.cardId, cards.id))
+    .leftJoin(ctBlueprints, eq(ctBlueprints.id, cardCopies.blueprintId))
+    .orderBy(asc(cards.name), asc(cardCopies.id));
+
+  return aggregateCardRows(rows, filters);
 }
 
 export async function getCardDetail(

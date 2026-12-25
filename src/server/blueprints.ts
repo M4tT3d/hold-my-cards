@@ -84,6 +84,63 @@ export interface BlueprintMatchResult {
   needsDisambiguation: boolean;
 }
 
+export function filterBlueprintsByCardNumber(
+  rows: BlueprintSearchResult[],
+  cardNumber: string,
+): BlueprintSearchResult[] {
+  const strippedNum = cardNumber.replace(/^0+/, "") || "0";
+  const escaped = strippedNum.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const numRe = new RegExp(`^(?:[a-z0-9]+-[a-z]{0,2})?0*${escaped}(\\D|$)`, "i");
+  return rows.filter((row) => numRe.test(row.collectorNumber));
+}
+
+export function preferExactBlueprintName(
+  rows: BlueprintSearchResult[],
+  name: string,
+): BlueprintSearchResult[] {
+  const lowerName = name.trim().toLowerCase();
+  const exact = rows.filter((r) => r.nameEn.toLowerCase() === lowerName);
+  return exact.length > 0 ? exact : rows;
+}
+
+export function disambiguateBlueprintCandidates(
+  candidates: BlueprintSearchResult[],
+  rarity?: string | null,
+): BlueprintMatchResult {
+  if (candidates.length === 0) {
+    return {
+      matchedBlueprintId: null,
+      candidates: [],
+      needsDisambiguation: false,
+    };
+  }
+
+  if (candidates.length === 1) {
+    return {
+      matchedBlueprintId: candidates[0].id,
+      candidates,
+      needsDisambiguation: false,
+    };
+  }
+
+  const rarityLower = rarity?.trim().toLowerCase() ?? "";
+  let matchedBlueprintId: number | null = null;
+  if (rarityLower) {
+    const exactRarity = candidates.filter(
+      (c) => c.rarity.toLowerCase() === rarityLower,
+    );
+    if (exactRarity.length === 1) {
+      matchedBlueprintId = exactRarity[0].id;
+    }
+  }
+
+  return {
+    matchedBlueprintId,
+    candidates,
+    needsDisambiguation: true,
+  };
+}
+
 export async function matchBlueprintsForCard(params: {
   setNumber?: string | null;
   name?: string | null;
@@ -99,10 +156,7 @@ export async function matchBlueprintsForCard(params: {
       .where(sql`lower(${ctBlueprints.expansionCode}) = ${parsed.expansionCode}`)
       .orderBy(asc(ctBlueprints.collectorNumber));
 
-    const strippedNum = parsed.cardNumber.replace(/^0+/, "") || "0";
-    const escaped = strippedNum.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const numRe = new RegExp(`^(?:[a-z0-9]+-[a-z]{0,2})?0*${escaped}(\\D|$)`, "i");
-    candidates = expRows.filter((row) => numRe.test(row.collectorNumber));
+    candidates = filterBlueprintsByCardNumber(expRows, parsed.cardNumber);
   }
 
   if (candidates.length === 0 && params.name && params.name.trim().length > 0) {
@@ -146,43 +200,8 @@ export async function matchBlueprintsForCard(params: {
       }
     }
 
-    const lowerName = nameTrimmed.toLowerCase();
-    const exact = nameRows.filter(
-      (r) => r.nameEn.toLowerCase() === lowerName,
-    );
-    candidates = exact.length > 0 ? exact : nameRows;
+    candidates = preferExactBlueprintName(nameRows, nameTrimmed);
   }
 
-  if (candidates.length === 0) {
-    return {
-      matchedBlueprintId: null,
-      candidates: [],
-      needsDisambiguation: false,
-    };
-  }
-
-  if (candidates.length === 1) {
-    return {
-      matchedBlueprintId: candidates[0].id,
-      candidates,
-      needsDisambiguation: false,
-    };
-  }
-
-  const rarityLower = params.rarity?.trim().toLowerCase() ?? "";
-  let matchedBlueprintId: number | null = null;
-  if (rarityLower) {
-    const exactRarity = candidates.filter(
-      (c) => c.rarity.toLowerCase() === rarityLower,
-    );
-    if (exactRarity.length === 1) {
-      matchedBlueprintId = exactRarity[0].id;
-    }
-  }
-
-  return {
-    matchedBlueprintId,
-    candidates,
-    needsDisambiguation: true,
-  };
+  return disambiguateBlueprintCandidates(candidates, params.rarity);
 }

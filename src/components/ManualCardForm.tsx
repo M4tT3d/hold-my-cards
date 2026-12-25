@@ -20,7 +20,7 @@ import {
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { addCard } from "~/lib/api/cards";
-import type { BlueprintSearchResult } from "~/server/collection";
+import type { BlueprintSearchResult } from "~/server/blueprints";
 
 interface ManualCardFormProps {
   onSuccess?: () => void;

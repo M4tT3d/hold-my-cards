@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { expectFormData, readOptionalFileBuffer } from "~/lib/api/form-data";
 import { DEFAULT_GRID_CALIBRATION } from "~/lib/import-sheet-grid";
 import {
   commitImportBatch,
@@ -27,24 +28,12 @@ const GridCalibrationSchema = z.object({
   flipMode: z.enum(["horizontal", "vertical", "none"]),
 });
 
-async function readFileBuffer(
-  entry: FormDataEntryValue | null,
-): Promise<Buffer | null> {
-  if (!entry || typeof entry === "string" || entry.size === 0) return null;
-  return Buffer.from(await entry.arrayBuffer());
-}
-
 export const createImportBatchFn = createServerFn({ method: "POST" }).handler(
   async () => createImportBatch(),
 );
 
 export const ingestImportSheetFn = createServerFn({ method: "POST" })
-  .validator((data: FormData) => {
-    if (!(data instanceof FormData)) {
-      throw new Error("Expected FormData");
-    }
-    return data;
-  })
+  .validator(expectFormData)
   .handler(async ({ data: formData }) => {
     const batchId = z.string().uuid().parse(formData.get("batchId"));
     const filename = z.string().min(1).parse(formData.get("filename"));
@@ -56,8 +45,8 @@ export const ingestImportSheetFn = createServerFn({ method: "POST" })
     const cropMode = formData.get("cropMode") === "vlm" ? "vlm" : "manual";
 
     const [frontBuffer, backBuffer] = await Promise.all([
-      readFileBuffer(formData.get("front")),
-      readFileBuffer(formData.get("back")),
+      readOptionalFileBuffer(formData.get("front")),
+      readOptionalFileBuffer(formData.get("back")),
     ]);
 
     if (!frontBuffer) {

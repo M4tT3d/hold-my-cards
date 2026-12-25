@@ -1,24 +1,24 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { ListCardsFilterParams } from "~/lib/schemas/cards";
+import { expectFormData, readOptionalFileBuffer } from "~/lib/api/form-data";
+import { searchBlueprints } from "~/server/blueprints";
 import {
   deleteCardCopy,
   getCardDetail,
   listCards,
-  searchBlueprints,
   updateCardCopy,
   updateCardCopyImages,
   upsertCardCopy,
 } from "~/server/collection";
 import { refreshAllStalePrices, refreshCardPrices } from "~/server/pricing";
 
-async function readOptionalFileBuffer(
-  entry: FormDataEntryValue | null,
-): Promise<Buffer | null> {
-  if (!entry || typeof entry === "string" || entry.size === 0) return null;
-  const arrayBuffer = await entry.arrayBuffer();
-  return Buffer.from(arrayBuffer);
-}
+const ListCardsFilterParams = z.object({
+  q: z.string().optional(),
+  rarity: z.string().optional(),
+  language: z.string().optional(),
+  condition: z.string().optional(),
+  sort: z.enum(["name", "quantity", "value"]).optional(),
+});
 
 function getOptionalString(formData: FormData, key: string): string | undefined {
   const val = formData.get(key);
@@ -34,12 +34,7 @@ export const getCardById = createServerFn({ method: "GET" })
   .handler(async ({ data }) => getCardDetail(data.cardId));
 
 export const addCard = createServerFn({ method: "POST" })
-  .validator((data: FormData) => {
-    if (!(data instanceof FormData)) {
-      throw new Error("Expected FormData");
-    }
-    return data;
-  })
+  .validator(expectFormData)
   .handler(async ({ data: formData }) => {
     const blueprintIdRaw = formData.get("blueprintId");
     const blueprintId =
@@ -107,12 +102,7 @@ export const deleteCardCopyFn = createServerFn({ method: "POST" })
   });
 
 export const updateCardCopyImagesFn = createServerFn({ method: "POST" })
-  .validator((data: FormData) => {
-    if (!(data instanceof FormData)) {
-      throw new Error("Expected FormData");
-    }
-    return data;
-  })
+  .validator(expectFormData)
   .handler(async ({ data: formData }) => {
     const copyId = z.coerce.number().int().positive().parse(formData.get("copyId"));
     const [frontBuffer, backBuffer] = await Promise.all([

@@ -5,7 +5,7 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { useDebouncedValue } from "~/hooks/use-debounced-value";
 import { searchBlueprintsFn } from "~/lib/api/cards";
-import type { BlueprintSearchResult } from "~/server/collection";
+import type { BlueprintSearchResult } from "~/server/blueprints";
 
 interface BlueprintSearchBoxProps {
   initialQuery?: string;
