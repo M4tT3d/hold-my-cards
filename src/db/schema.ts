@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   index,
   integer,
   jsonb,
@@ -129,3 +130,50 @@ export const stagedCards = pgTable("staged_cards", {
     .notNull()
     .default("pending"),
 });
+
+export const binders = pgTable("binders", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  gameId: integer("game_id")
+    .notNull()
+    .references(() => games.id),
+  name: text("name").notNull(),
+  description: text("description"),
+  color: text("color").notNull().default("#d97706"),
+  gridCols: integer("grid_cols").notNull().default(3),
+  gridRows: integer("grid_rows").notNull().default(3),
+  isLocked: boolean("is_locked").notNull().default(false),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const binderPages = pgTable(
+  "binder_pages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    binderId: uuid("binder_id")
+      .notNull()
+      .references(() => binders.id, { onDelete: "cascade" }),
+    pageIndex: integer("page_index").notNull(),
+    label: text("label"),
+  },
+  (t) => [unique("binder_pages_binder_idx_unique").on(t.binderId, t.pageIndex)],
+);
+
+export const binderSlots = pgTable(
+  "binder_slots",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    pageId: uuid("page_id")
+      .notNull()
+      .references(() => binderPages.id, { onDelete: "cascade" }),
+    slotIndex: integer("slot_index").notNull(),
+    cardCopyId: integer("card_copy_id").references(() => cardCopies.id, {
+      onDelete: "set null",
+    }),
+    blueprintId: integer("blueprint_id").references(() => ctBlueprints.id, {
+      onDelete: "set null",
+    }),
+    isMissing: boolean("is_missing").notNull().default(false),
+  },
+  (t) => [unique("binder_slots_page_idx_unique").on(t.pageId, t.slotIndex)],
+);
