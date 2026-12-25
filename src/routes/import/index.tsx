@@ -1,12 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { BatchImportTab } from "~/components/BatchImportTab";
 import { ManualCardForm } from "~/components/ManualCardForm";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "~/components/ui/empty";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 
 export const Route = createFileRoute("/import/")({
@@ -32,7 +27,6 @@ function ImportPage() {
               <TabsTrigger value="manual">Manual Entry</TabsTrigger>
             </TabsList>
           </div>
-          <hr className="rule--double" />
         </div>
 
         <TabsContent value="manual">
@@ -47,15 +41,7 @@ function ImportPage() {
         </TabsContent>
 
         <TabsContent value="batch">
-          <Empty className="border border-border bg-card">
-            <EmptyHeader>
-              <EmptyTitle>Batch 3×3 Binder Import</EmptyTitle>
-              <EmptyDescription>
-                3×3 binder page slicing and VLM extraction will be wired here in
-                the batch import tickets. Use Manual Entry in the meantime.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
+          <BatchImportTab />
         </TabsContent>
       </Tabs>
     </main>

@@ -9,7 +9,7 @@ import {
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CardsGrid, CardsLedger } from "~/components/CollectionViews";
 import { ManualCardForm } from "~/components/ManualCardForm";
 import { Alert, AlertDescription } from "~/components/ui/alert";
@@ -90,7 +90,9 @@ function FacetSelect({
 
 function CardsPage() {
   const queryClient = useQueryClient();
-  const [searchInput, setSearchInput] = useState("");
+  const { q: routeQuery, focus } = Route.useSearch();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [searchInput, setSearchInput] = useState(routeQuery ?? "");
   const debouncedSearch = useDebouncedValue(searchInput, 200).trim();
   const [rarity, setRarity] = useState("");
   const [language, setLanguage] = useState("");
@@ -98,6 +100,18 @@ function CardsPage() {
   const [sort, setSort] = useState<"name" | "quantity" | "value">("name");
   const [viewMode, setViewMode] = useState<"grid" | "ledger">("grid");
   const [addOpen, setAddOpen] = useState(false);
+
+  useEffect(() => {
+    if (routeQuery !== undefined) {
+      setSearchInput(routeQuery);
+    }
+  }, [routeQuery]);
+
+  useEffect(() => {
+    if (focus === "search") {
+      searchRef.current?.focus();
+    }
+  }, [focus]);
 
   const cardsQuery = useQuery({
     queryKey: ["cards", debouncedSearch, rarity, language, condition, sort],
@@ -156,7 +170,7 @@ function CardsPage() {
                 <span className="h-3.5 w-px bg-border" aria-hidden="true" />
                 <span>
                   Est. total{" "}
-                  <strong className="num font-semibold text-foreground">
+                  <strong className="num font-semibold text-[var(--color-price)]">
                     {formatPriceCents(data.totalValueCents)}
                   </strong>
                 </span>
@@ -168,7 +182,7 @@ function CardsPage() {
             <div
               role="group"
               aria-label="View mode"
-              className="inline-flex border border-input bg-card"
+              className="inline-flex overflow-hidden rounded-md border border-input bg-card"
             >
               <Button
                 type="button"
@@ -216,17 +230,17 @@ function CardsPage() {
             </Button>
           </div>
         </div>
-        <hr className="rule--double" />
       </div>
 
       <section
         aria-label="Filter collection"
-        className="border border-border bg-card p-3 flex flex-col gap-3"
+        className="rounded-lg border border-border bg-card p-3 flex flex-col gap-3"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
           <div className="relative lg:col-span-2">
             <IconSearch className="size-4 text-muted-foreground pointer-events-none absolute left-2.5 top-2.5" />
             <Input
+              ref={searchRef}
               type="text"
               aria-label="Search cards by name or set number"
               value={searchInput}
