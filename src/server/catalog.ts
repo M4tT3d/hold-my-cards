@@ -1,37 +1,17 @@
 import { sql } from "drizzle-orm";
 import { db } from "~/db";
 import { ctBlueprints, games } from "~/db/schema";
-import { cardTraderFetch } from "./cardtrader";
-import axios from "redaxios";
-
-interface CtGame {
-  id: number;
-  name: string;
-}
-
-interface CtCategory {
-  id: number;
-  name: string;
-  game_id: number;
-}
-
-interface CtExpansion {
-  id: number;
-  game_id: number;
-  code: string;
-  name: string;
-}
-
-interface CtBlueprint {
-  id: number;
-  name: string;
-  game_id: number;
-  version: string | null;
-  category_id: number;
-  expansion_id: number;
-  image_url?: string | null;
-  fixed_properties?: Record<string, unknown> | null;
-}
+import {
+  defaultCardTraderClient,
+  type CardTraderClient,
+  type CtBlueprint,
+  type CtExpansion,
+} from "./cardtrader";
+import {
+  defaultYgoLocalizationClient,
+  type ItalianLocalizationIndex,
+  type YgoLocalizationClient,
+} from "./ygoprodeck";
 
 export interface CatalogSyncProgress {
   expansionIndex: number;
@@ -49,7 +29,15 @@ export interface CatalogSyncResult {
   durationMs: number;
 }
 
+export interface SyncCatalogOptions {
+  onProgress?: (progress: CatalogSyncProgress) => void;
+  cardTrader?: CardTraderClient;
+  localization?: YgoLocalizationClient;
+}
+
 const UPSERT_CHUNK_SIZE = 600;
+
+let inFlightSync: Promise<CatalogSyncResult> | null = null;
 
 function pickStringProperty(
   props: Record<string, unknown> | null | undefined,
@@ -68,17 +56,44 @@ function pickStringProperty(
   return "";
 }
 
-async function fetchArray<T>(path: string): Promise<T[]> {
-  const payload = await cardTraderFetch<T[] | { array: T[] }>(path);
-  return Array.isArray(payload) ? payload : payload.array;
+export function normalizeBlueprintRow(
+  bp: CtBlueprint,
+  expansion: CtExpansion,
+  gameId: number,
+  localizationIndex: ItalianLocalizationIndex,
+) {
+  const collectorNumber = pickStringProperty(bp.fixed_properties, [
+    "collector_number",
+  ]);
+  const itName = localizationIndex.lookup(
+    expansion.code,
+    collectorNumber,
+    bp.name,
+  );
+
+  return {
+    id: bp.id,
+    gameId,
+    expansionId: expansion.id,
+    expansionCode: expansion.code,
+    expansionName: expansion.name,
+    nameEn: bp.name,
+    version: bp.version,
+    collectorNumber,
+    rarity: pickStringProperty(bp.fixed_properties, ["yugioh_rarity", "rarity"]),
+    imageUrl: bp.image_url ?? null,
+    localizedNames: itName ? { it: itName } : undefined,
+  };
 }
 
-export async function syncCardTraderCatalog(options?: {
-  onProgress?: (progress: CatalogSyncProgress) => void;
-}): Promise<CatalogSyncResult> {
+async function runCardTraderCatalogSync(
+  options?: SyncCatalogOptions,
+): Promise<CatalogSyncResult> {
   const startedAt = Date.now();
+  const cardTrader = options?.cardTrader ?? defaultCardTraderClient;
+  const localization = options?.localization ?? defaultYgoLocalizationClient;
 
-  const allGames = await fetchArray<CtGame>("/games");
+  const allGames = await cardTrader.listGames();
   const ygoGame = allGames.find(({ name }) => {
     const lower = name.toLowerCase();
     return (
@@ -100,9 +115,7 @@ export async function syncCardTraderCatalog(options?: {
       set: { name: ygoGame.name },
     });
 
-  const categories = await fetchArray<CtCategory>(
-    `/categories?game_id=${ygoGame.id}`,
-  );
+  const categories = await cardTrader.listCategories(ygoGame.id);
   const singleCardsCategory = categories.find((c) => {
     const lower = c.name.toLowerCase();
     return (
@@ -119,65 +132,17 @@ export async function syncCardTraderCatalog(options?: {
     );
   }
 
-  const allExpansions = await fetchArray<CtExpansion>("/expansions");
+  const [allExpansions, localizationIndex] = await Promise.all([
+    cardTrader.listExpansions(),
+    localization.fetchItalianLocalizationIndex(),
+  ]);
   const ygoExpansions = allExpansions.filter((e) => e.game_id === ygoGame.id);
 
   let blueprintsUpserted = 0;
 
-  let itCardsPool: {
-    name: string;
-    nameEn: string;
-    cardSets: {
-      expansionCode: string;
-      collectorNumber: string;
-    }[];
-  }[] = [];
-  const ygoProDeckCardsPoolRes = await axios.get<{
-    data: {
-      name: string;
-      name_en: string;
-      card_sets?: {
-        set_code: string;
-      }[];
-    }[];
-  }>("https://db.ygoprodeck.com/api/v7/cardinfo.php", {
-    params: {
-      language: "it",
-    },
-  });
-  if (ygoProDeckCardsPoolRes.status === 200) {
-    itCardsPool = ygoProDeckCardsPoolRes.data.data
-      .map((card) => {
-        if (!card.card_sets) return undefined;
-
-        const cardSets = card.card_sets.reduce(
-          (acc, curr) => {
-            const [expansionCode, langAndNumber] = curr.set_code.split("-");
-            acc.push({
-              expansionCode: expansionCode.toLowerCase(),
-              collectorNumber: langAndNumber?.slice(2).toLowerCase() ?? "",
-            });
-            return acc;
-          },
-          new Array<{
-            expansionCode: string;
-            collectorNumber: string;
-          }>(),
-        );
-        return {
-          name: card.name,
-          nameEn: card.name_en,
-          cardSets,
-        };
-      })
-      .filter((card) => card !== undefined);
-  }
-
   for (let i = 0; i < ygoExpansions.length; i++) {
     const expansion = ygoExpansions[i];
-    const exported = await fetchArray<CtBlueprint>(
-      `/blueprints/export?expansion_id=${expansion.id}`,
-    );
+    const exported = await cardTrader.exportBlueprints(expansion.id);
 
     const singleCardRows = exported
       .filter(
@@ -185,36 +150,9 @@ export async function syncCardTraderCatalog(options?: {
           bp.game_id === ygoGame.id &&
           bp.category_id === singleCardsCategory.id,
       )
-      .map((bp) => {
-        const collectorNumber = pickStringProperty(bp.fixed_properties, [
-          "collector_number",
-        ]);
-        const itName = itCardsPool.find(
-          (card) =>
-            card.cardSets.find(
-              ({ collectorNumber: cNumber, expansionCode }) =>
-                cNumber === collectorNumber &&
-                expansionCode === expansion.code.toLowerCase(),
-            ) || card.nameEn.toLowerCase() === bp.name.toLowerCase(),
-        )?.name;
-
-        return {
-          id: bp.id,
-          gameId: ygoGame.id,
-          expansionId: expansion.id,
-          expansionCode: expansion.code,
-          expansionName: expansion.name,
-          nameEn: bp.name,
-          version: bp.version,
-          collectorNumber,
-          rarity: pickStringProperty(bp.fixed_properties, [
-            "yugioh_rarity",
-            "rarity",
-          ]),
-          imageUrl: bp.image_url ?? null,
-          localizedNames: itName ? { it: itName } : undefined,
-        };
-      });
+      .map((bp) =>
+        normalizeBlueprintRow(bp, expansion, ygoGame.id, localizationIndex),
+      );
 
     for (
       let offset = 0;
@@ -259,4 +197,15 @@ export async function syncCardTraderCatalog(options?: {
     blueprintsUpserted,
     durationMs: Date.now() - startedAt,
   };
+}
+
+export async function syncCardTraderCatalog(
+  options?: SyncCatalogOptions,
+): Promise<CatalogSyncResult> {
+  if (!inFlightSync) {
+    inFlightSync = runCardTraderCatalogSync(options).finally(() => {
+      inFlightSync = null;
+    });
+  }
+  return inFlightSync;
 }

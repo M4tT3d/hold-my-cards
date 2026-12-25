@@ -10,6 +10,10 @@ import {
   games,
 } from "~/db/schema";
 
+import {
+  computeBinderStats,
+  placeSlotsInFirstFree,
+} from "~/lib/binder-layout";
 import { DEFAULT_GAME_NAME } from "~/lib/card-constants";
 import { imageProxyUrl } from "~/server/card-media";
 
@@ -140,29 +144,24 @@ export async function listBinders(): Promise<BinderSummary[]> {
     pageCounts.set(p.binderId, (pageCounts.get(p.binderId) ?? 0) + 1);
   }
 
-  const stats = new Map<
-    string,
-    { cardCount: number; valueCents: number; previews: string[] }
-  >();
+  const slotsByBinder = new Map<string, typeof slotRows>();
+  const previewsByBinder = new Map<string, string[]>();
   for (const s of slotRows) {
     const bId = pageToBinder.get(s.pageId);
     if (!bId) continue;
-    const entry = stats.get(bId) ?? {
-      cardCount: 0,
-      valueCents: 0,
-      previews: [],
-    };
-    entry.cardCount += 1;
-    if (!s.isMissing && s.priceCents != null) {
-      entry.valueCents += s.priceCents;
-    }
+    const list = slotsByBinder.get(bId) ?? [];
+    list.push(s);
+    slotsByBinder.set(bId, list);
     const img = imageUrlForCopy(s.frontS3Key, s.blueprintImageUrl);
-    if (img && entry.previews.length < 4) entry.previews.push(img);
-    stats.set(bId, entry);
+    if (img) {
+      const previews = previewsByBinder.get(bId) ?? [];
+      if (previews.length < 4) previews.push(img);
+      previewsByBinder.set(bId, previews);
+    }
   }
 
   return binderRows.map((b) => {
-    const st = stats.get(b.id);
+    const st = computeBinderStats(slotsByBinder.get(b.id) ?? []);
     return {
       id: b.id,
       name: b.name,
@@ -172,9 +171,9 @@ export async function listBinders(): Promise<BinderSummary[]> {
       gridRows: b.gridRows,
       isLocked: b.isLocked,
       pageCount: pageCounts.get(b.id) ?? 0,
-      cardCount: st?.cardCount ?? 0,
-      estimatedValueCents: st?.valueCents ?? 0,
-      previewImages: st?.previews ?? [],
+      cardCount: st.cards,
+      estimatedValueCents: st.valueCents,
+      previewImages: previewsByBinder.get(b.id) ?? [],
       createdAt: b.createdAt.toISOString(),
       updatedAt: b.updatedAt.toISOString(),
     };
@@ -504,40 +503,24 @@ export async function addCardCopiesToBinder(
     .where(inArray(cardCopies.id, cardCopyIds));
   const bpByCopy = new Map(copies.map((c) => [c.id, c.blueprintId]));
 
-  for (const copyId of cardCopyIds) {
-    let placed = false;
-    for (const page of pages) {
-      const taken = new Set(page.slots.map((s) => s.slotIndex));
-      for (let idx = 0; idx < perPage; idx++) {
-        if (!taken.has(idx)) {
-          page.slots.push({
-            slotIndex: idx,
-            cardCopyId: copyId,
-            blueprintId: bpByCopy.get(copyId) ?? null,
-            isMissing: false,
-          });
-          placed = true;
-          break;
-        }
-      }
-      if (placed) break;
-    }
-    if (!placed) {
-      pages.push({
+  const nextPages = placeSlotsInFirstFree(
+    pages,
+    cardCopyIds.map((copyId) => ({
+      slotIndex: 0,
+      cardCopyId: copyId as number | null,
+      blueprintId: bpByCopy.get(copyId) ?? null,
+      isMissing: false,
+    })),
+    {
+      perPage,
+      createPage: (_i, initialSlot) => ({
         label: null,
-        slots: [
-          {
-            slotIndex: 0,
-            cardCopyId: copyId,
-            blueprintId: bpByCopy.get(copyId) ?? null,
-            isMissing: false,
-          },
-        ],
-      });
-    }
-  }
+        slots: [initialSlot],
+      }),
+    },
+  );
 
-  await saveBinderState(binderId, { pages });
+  await saveBinderState(binderId, { pages: nextPages });
   return { added: cardCopyIds.length };
 }
 

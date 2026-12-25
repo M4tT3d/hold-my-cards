@@ -51,21 +51,25 @@ import {
   listOwnedCardCopiesFn,
   saveBinderStateFn,
 } from "~/lib/api/binders";
+import {
+  BINDER_COLORS,
+  BINDER_GRID_PRESETS,
+  compactBinderPages,
+  computeBinderStats,
+  createDraftHistory,
+  placeSlotsInFirstFree,
+  pushDraftHistory,
+  redoDraftHistory,
+  reorderBinderPageSlots,
+  resizeBinderGrid,
+  sortBinderPages,
+  undoDraftHistory,
+  type BinderDraftHistory,
+  type BinderReorderMode,
+  type BinderSortField,
+} from "~/lib/binder-layout";
 import { formatPriceCents } from "~/lib/card-constants";
 import type { BinderDetail, BinderSlotView, OwnedCopyOption } from "~/server/binders";
-
-const BINDER_COLORS = [
-  "#d97706",
-  "#2563eb",
-  "#059669",
-  "#dc2626",
-  "#7c3aed",
-  "#0891b2",
-  "#db2777",
-  "#52525b",
-];
-
-const GRID_PRESETS = ["2x2", "3x3", "4x3", "4x4"] as const;
 
 type DraftPage = {
   id: string;
@@ -80,7 +84,7 @@ type DraftState = {
   pages: DraftPage[];
 };
 
-type SortField = "custom" | "name" | "rarity" | "set" | "price";
+type SortField = BinderSortField;
 
 export const Route = createFileRoute("/binders/$binderId/")({
   component: BinderEditorPage,
@@ -111,13 +115,16 @@ function BinderEditorPage() {
     queryFn: () => getBinderDetailFn({ data: { binderId } }),
   });
 
-  const [draft, setDraft] = useState<DraftState | null>(null);
-  const [past, setPast] = useState<DraftState[]>([]);
-  const [future, setFuture] = useState<DraftState[]>([]);
-  const [dirty, setDirty] = useState(false);
+  const [history, setHistory] = useState<BinderDraftHistory<DraftState> | null>(
+    null,
+  );
+  const draft = history?.current ?? null;
+  const past = history?.past ?? [];
+  const future = history?.future ?? [];
+  const dirty = history?.dirty ?? false;
 
   const [pageIndex, setPageIndex] = useState(0);
-  const [reorderMode, setReorderMode] = useState<"swap" | "push">("swap");
+  const [reorderMode, setReorderMode] = useState<BinderReorderMode>("swap");
   const [selectedSlotKeys, setSelectedSlotKeys] = useState<string[]>([]);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
 
@@ -137,13 +144,10 @@ function BinderEditorPage() {
   const [inspectSlot, setInspectSlot] = useState<BinderSlotView | null>(null);
 
   useEffect(() => {
-    if (detailQuery.data && !draft) {
-      setDraft(toDraft(detailQuery.data));
-      setPast([]);
-      setFuture([]);
-      setDirty(false);
+    if (detailQuery.data && !history) {
+      setHistory(createDraftHistory(toDraft(detailQuery.data)));
     }
-  }, [detailQuery.data, draft]);
+  }, [detailQuery.data, history]);
 
   // Escape closes color popover and clears transient popovers
   useEffect(() => {
@@ -179,65 +183,35 @@ function BinderEditorPage() {
     onSuccess: (updated) => {
       if (updated) {
         queryClient.setQueryData(["binder-detail", binderId], updated);
-        setDraft(toDraft(updated));
+        setHistory(createDraftHistory(toDraft(updated)));
+      } else {
+        setHistory((h) => (h ? createDraftHistory(h.current) : null));
       }
-      setPast([]);
-      setFuture([]);
-      setDirty(false);
       queryClient.invalidateQueries({ queryKey: ["binders"] });
     },
   });
 
   function commit(next: DraftState) {
-    if (!draft) return;
-    setPast((p) => [...p.slice(-24), draft]);
-    setFuture([]);
-    setDraft(next);
-    setDirty(true);
+    setHistory((h) => (h ? pushDraftHistory(h, next) : h));
   }
 
   function undo() {
-    if (past.length === 0 || !draft) return;
-    const prev = past[past.length - 1];
-    setPast((p) => p.slice(0, -1));
-    setFuture((f) => [draft, ...f]);
-    setDraft(prev);
-    setDirty(true);
+    setHistory((h) => (h ? undoDraftHistory(h) : h));
   }
 
   function redo() {
-    if (future.length === 0 || !draft) return;
-    const next = future[0];
-    setFuture((f) => f.slice(1));
-    setPast((p) => [...p, draft]);
-    setDraft(next);
-    setDirty(true);
+    setHistory((h) => (h ? redoDraftHistory(h) : h));
   }
 
   function revert() {
     if (!detailQuery.data) return;
-    setDraft(toDraft(detailQuery.data));
-    setPast([]);
-    setFuture([]);
-    setDirty(false);
+    setHistory(createDraftHistory(toDraft(detailQuery.data)));
     setSelectedSlotKeys([]);
   }
 
   const stats = useMemo(() => {
     if (!draft) return { cards: 0, priced: 0, valueCents: 0 };
-    let cards = 0;
-    let priced = 0;
-    let valueCents = 0;
-    for (const p of draft.pages) {
-      for (const s of p.slots) {
-        cards += 1;
-        if (!s.isMissing && s.priceCents != null) {
-          priced += 1;
-          valueCents += s.priceCents;
-        }
-      }
-    }
-    return { cards, priced, valueCents };
+    return computeBinderStats(draft.pages.flatMap((p) => p.slots));
   }, [draft]);
 
   if (detailQuery.isLoading) {
@@ -289,37 +263,20 @@ function BinderEditorPage() {
 
   function handleDrop(targetSlotIdx: number) {
     if (dragFrom === null || dragFrom === targetSlotIdx) return;
-    const nextPages = currentDraft.pages.map((p, idx) => {
-      if (idx !== safePageIdx) return p;
-      const slots = [...p.slots];
-      const fromIdx = slots.findIndex((s) => s.slotIndex === dragFrom);
-      if (fromIdx === -1) return p;
-
-      if (reorderMode === "swap") {
-        const toIdx = slots.findIndex((s) => s.slotIndex === targetSlotIdx);
-        slots[fromIdx] = { ...slots[fromIdx], slotIndex: targetSlotIdx };
-        if (toIdx !== -1) {
-          slots[toIdx] = { ...slots[toIdx], slotIndex: dragFrom };
-        }
-      } else {
-        // Push reorder: pull moved item out, re-index contiguous around target
-        const [moved] = slots.splice(fromIdx, 1);
-        const ordered = slots.sort((a, b) => a.slotIndex - b.slotIndex);
-        const insertAt = ordered.findIndex(
-          (s) => s.slotIndex >= targetSlotIdx,
-        );
-        if (insertAt === -1) ordered.push(moved);
-        else ordered.splice(insertAt, 0, moved);
-        return {
-          ...p,
-          slots: ordered.slice(0, perPage).map((s, i) => ({
-            ...s,
-            slotIndex: i,
-          })),
-        };
-      }
-      return { ...p, slots };
-    });
+    const nextPages = currentDraft.pages.map((p, idx) =>
+      idx === safePageIdx
+        ? {
+            ...p,
+            slots: reorderBinderPageSlots(
+              p.slots,
+              dragFrom,
+              targetSlotIdx,
+              reorderMode,
+              perPage,
+            ),
+          }
+        : p,
+    );
     setDragFrom(null);
     commit({ ...currentDraft, pages: nextPages });
   }
@@ -348,18 +305,10 @@ function BinderEditorPage() {
   }
 
   function compactCards() {
-    const allSlots = currentDraft.pages.flatMap((p) =>
-      [...p.slots].sort((a, b) => a.slotIndex - b.slotIndex),
-    );
-    const totalPages = Math.max(1, Math.ceil(allSlots.length / perPage));
-    const nextPages: DraftPage[] = Array.from({ length: totalPages }, (_, i) => ({
-      id: currentDraft.pages[i]?.id ?? `page-${Date.now()}-${i}`,
-      label: currentDraft.pages[i]?.label ?? null,
-      slots: allSlots
-        .slice(i * perPage, (i + 1) * perPage)
-        .map((s, idx) => ({ ...s, slotIndex: idx })),
-    }));
-    commit({ ...currentDraft, pages: nextPages });
+    commit({
+      ...currentDraft,
+      pages: compactBinderPages(currentDraft.pages, perPage),
+    });
     setPageIndex(0);
   }
 
@@ -368,26 +317,10 @@ function BinderEditorPage() {
     setSortDesc(desc);
     if (field === "custom") return;
 
-    const allSlots = currentDraft.pages.flatMap((p) => p.slots);
-    allSlots.sort((a, b) => {
-      let cmp = 0;
-      if (field === "name") cmp = a.name.localeCompare(b.name);
-      else if (field === "rarity") cmp = a.rarity.localeCompare(b.rarity);
-      else if (field === "set") cmp = a.setNumber.localeCompare(b.setNumber);
-      else if (field === "price")
-        cmp = (a.priceCents ?? -1) - (b.priceCents ?? -1);
-      return desc ? -cmp : cmp;
+    commit({
+      ...currentDraft,
+      pages: sortBinderPages(currentDraft.pages, perPage, field, desc),
     });
-
-    const totalPages = Math.max(1, Math.ceil(allSlots.length / perPage));
-    const nextPages: DraftPage[] = Array.from({ length: totalPages }, (_, i) => ({
-      id: currentDraft.pages[i]?.id ?? `page-${Date.now()}-${i}`,
-      label: currentDraft.pages[i]?.label ?? null,
-      slots: allSlots
-        .slice(i * perPage, (i + 1) * perPage)
-        .map((s, idx) => ({ ...s, slotIndex: idx })),
-    }));
-    commit({ ...currentDraft, pages: nextPages });
     setPageIndex(0);
   }
 
@@ -402,77 +335,42 @@ function BinderEditorPage() {
   }
 
   function changeGrid(value: string) {
-    const [cols, rows] = value.split("x").map(Number);
-    const newPerPage = cols * rows;
-    const allSlots = currentDraft.pages.flatMap((p) =>
-      [...p.slots].sort((a, b) => a.slotIndex - b.slotIndex),
-    );
-    const totalPages = Math.max(1, Math.ceil(allSlots.length / newPerPage));
-    const nextPages: DraftPage[] = Array.from({ length: totalPages }, (_, i) => ({
-      id: currentDraft.pages[i]?.id ?? `page-${Date.now()}-${i}`,
-      label: currentDraft.pages[i]?.label ?? null,
-      slots: allSlots
-        .slice(i * newPerPage, (i + 1) * newPerPage)
-        .map((s, idx) => ({ ...s, slotIndex: idx })),
-    }));
+    const resized = resizeBinderGrid(currentDraft.pages, value);
     commit({
       ...currentDraft,
-      gridCols: cols,
-      gridRows: rows,
-      pages: nextPages,
+      gridCols: resized.gridCols,
+      gridRows: resized.gridRows,
+      pages: resized.pages,
     });
     setPageIndex(0);
   }
 
   function addCopiesToDraft(copies: OwnedCopyOption[]) {
     if (!addTarget || copies.length === 0) return;
-    const nextPages = currentDraft.pages.map((p) => ({
-      ...p,
-      slots: [...p.slots],
+    const newSlots: BinderSlotView[] = copies.map((copy) => ({
+      slotIndex: 0,
+      cardCopyId: copy.copyId,
+      cardId: copy.cardId,
+      blueprintId: copy.blueprintId,
+      isMissing: false,
+      name: copy.name,
+      setNumber: copy.setNumber,
+      rarity: copy.rarity,
+      condition: copy.condition,
+      language: copy.language,
+      imageUrl: copy.imageUrl,
+      priceCents: copy.priceCents,
     }));
 
-    copies.forEach((copy, i) => {
-      const slotData: BinderSlotView = {
-        slotIndex: 0,
-        cardCopyId: copy.copyId,
-        cardId: copy.cardId,
-        blueprintId: copy.blueprintId,
-        isMissing: false,
-        name: copy.name,
-        setNumber: copy.setNumber,
-        rarity: copy.rarity,
-        condition: copy.condition,
-        language: copy.language,
-        imageUrl: copy.imageUrl,
-        priceCents: copy.priceCents,
-      };
-
-      if (i === 0 && addTarget.slotIndex !== null) {
-        const p = nextPages[addTarget.pageIndex];
-        p.slots = p.slots.filter((s) => s.slotIndex !== addTarget.slotIndex);
-        p.slots.push({ ...slotData, slotIndex: addTarget.slotIndex });
-        return;
-      }
-
-      let placed = false;
-      for (let pIdx = addTarget.pageIndex; pIdx < nextPages.length; pIdx++) {
-        const taken = new Set(nextPages[pIdx].slots.map((s) => s.slotIndex));
-        for (let sIdx = 0; sIdx < perPage; sIdx++) {
-          if (!taken.has(sIdx)) {
-            nextPages[pIdx].slots.push({ ...slotData, slotIndex: sIdx });
-            placed = true;
-            break;
-          }
-        }
-        if (placed) break;
-      }
-      if (!placed) {
-        nextPages.push({
-          id: `page-${Date.now()}-${i}`,
-          label: null,
-          slots: [{ ...slotData, slotIndex: 0 }],
-        });
-      }
+    const nextPages = placeSlotsInFirstFree(currentDraft.pages, newSlots, {
+      perPage,
+      startPageIndex: addTarget.pageIndex,
+      targetSlotIndex: addTarget.slotIndex,
+      createPage: (i, initialSlot) => ({
+        id: `page-${Date.now()}-${i}`,
+        label: null,
+        slots: [initialSlot],
+      }),
     });
 
     commit({ ...currentDraft, pages: nextPages });
@@ -964,7 +862,7 @@ function BinderEditorPage() {
                     </SelectTrigger>
                     <SelectContent>
                       <SelectGroup>
-                        {GRID_PRESETS.map((p) => (
+                        {BINDER_GRID_PRESETS.map((p) => (
                           <SelectItem key={p} value={p}>
                             {p.replace("x", "×")}
                           </SelectItem>

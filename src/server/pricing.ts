@@ -2,19 +2,13 @@ import { and, eq, isNotNull, isNull, lt, or } from "drizzle-orm";
 import { db } from "~/db";
 import { cardCopies } from "~/db/schema";
 import { isPriceStale, PRICE_TTL_MS } from "~/lib/card-constants";
-import { cardTraderFetch } from "./cardtrader";
+import {
+  defaultCardTraderClient,
+  type CardTraderClient,
+  type MarketplaceProduct,
+} from "./cardtrader";
 
-export interface MarketplaceProduct {
-  graded?: boolean;
-  price?: {
-    cents?: number;
-    currency?: string;
-  };
-  properties_hash?: {
-    condition?: string;
-    yugioh_language?: string;
-  };
-}
+export type { MarketplaceProduct } from "./cardtrader";
 
 export function computeLowestMeanCents(
   listings: MarketplaceProduct[],
@@ -58,6 +52,7 @@ interface RefreshableCopy {
 async function refreshCopies(
   copies: RefreshableCopy[],
   force: boolean,
+  cardTrader: CardTraderClient,
 ): Promise<{ refreshedCopies: number; blueprintsQueried: number }> {
   const byBlueprint = new Map<number, RefreshableCopy[]>();
   for (const copy of copies) {
@@ -70,10 +65,7 @@ async function refreshCopies(
 
   let refreshedCopies = 0;
   for (const [blueprintId, group] of byBlueprint) {
-    const payload = await cardTraderFetch<
-      Record<string, MarketplaceProduct[] | undefined>
-    >(`/marketplace/products?blueprint_id=${blueprintId}`);
-    const listings = payload[String(blueprintId)] ?? [];
+    const listings = await cardTrader.listMarketplaceProducts(blueprintId);
     const now = new Date();
 
     for (const copy of group) {
@@ -93,7 +85,11 @@ async function refreshCopies(
   return { refreshedCopies, blueprintsQueried: byBlueprint.size };
 }
 
-export async function refreshCardPrices(cardId: number, force = false) {
+export async function refreshCardPrices(
+  cardId: number,
+  force = false,
+  cardTrader: CardTraderClient = defaultCardTraderClient,
+) {
   const copies = await db
     .select({
       id: cardCopies.id,
@@ -105,10 +101,12 @@ export async function refreshCardPrices(cardId: number, force = false) {
     .from(cardCopies)
     .where(eq(cardCopies.cardId, cardId));
 
-  return refreshCopies(copies, force);
+  return refreshCopies(copies, force, cardTrader);
 }
 
-export async function refreshAllStalePrices() {
+export async function refreshAllStalePrices(
+  cardTrader: CardTraderClient = defaultCardTraderClient,
+) {
   const staleBefore = new Date(Date.now() - PRICE_TTL_MS);
   const copies = await db
     .select({
@@ -129,5 +127,5 @@ export async function refreshAllStalePrices() {
       ),
     );
 
-  return refreshCopies(copies, true);
+  return refreshCopies(copies, true, cardTrader);
 }

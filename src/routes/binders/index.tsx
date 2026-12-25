@@ -55,32 +55,19 @@ import {
   listOwnedCardCopiesFn,
   updateBinderMetaFn,
 } from "~/lib/api/binders";
+import {
+  BINDER_COLORS,
+  BINDER_GRID_PRESETS,
+  parseBinderGrid,
+} from "~/lib/binder-layout";
 import { formatPriceCents } from "~/lib/card-constants";
 import type { BinderSummary } from "~/server/binders";
-
-const BINDER_COLORS = [
-  "#d97706",
-  "#2563eb",
-  "#059669",
-  "#dc2626",
-  "#7c3aed",
-  "#0891b2",
-  "#db2777",
-  "#52525b",
-];
-
-const GRID_OPTIONS = ["2x2", "3x3", "4x3", "4x4"] as const;
 
 type SortKey = "updated" | "created" | "name" | "cards" | "value";
 
 export const Route = createFileRoute("/binders/")({
   component: BindersPage,
 });
-
-function parseGrid(value: string): { cols: number; rows: number } {
-  const [c, r] = value.split("x").map(Number);
-  return { cols: c || 3, rows: r || 3 };
-}
 
 function formatDateShort(iso: string): string {
   const d = new Date(iso);
@@ -622,7 +609,7 @@ function CreateBinderDialog({
   const [mode, setMode] = useState<"blank" | "existing">("blank");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [color, setColor] = useState(BINDER_COLORS[0]);
+  const [color, setColor] = useState<string>(BINDER_COLORS[0]);
   const [grid, setGrid] = useState("3x3");
   const [cardQuery, setCardQuery] = useState("");
   const [selectedCopyIds, setSelectedCopyIds] = useState<number[]>([]);
@@ -635,7 +622,7 @@ function CreateBinderDialog({
 
   const createMutation = useMutation({
     mutationFn: () => {
-      const { cols, rows } = parseGrid(grid);
+      const { cols, rows } = parseBinderGrid(grid);
       return createBinderFn({
         data: {
           name: name.trim(),
@@ -765,7 +752,7 @@ function CreateBinderDialog({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    {GRID_OPTIONS.map((opt) => (
+                    {BINDER_GRID_PRESETS.map((opt) => (
                       <SelectItem key={opt} value={opt}>
                         {opt.replace("x", "×")}
                       </SelectItem>
