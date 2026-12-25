@@ -1,7 +1,11 @@
-import { IconAlertCircle, IconArrowLeft } from "@tabler/icons-react";
+import {
+  IconAlertCircle,
+  IconArrowLeft,
+  IconRefresh,
+} from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BlueprintSearchBox } from "~/components/BlueprintSearchBox";
 import { CardCopyRow } from "~/components/CardCopyRow";
 import { Alert, AlertDescription } from "~/components/ui/alert";
@@ -16,9 +20,11 @@ import { Skeleton } from "~/components/ui/skeleton";
 import {
   deleteCardCopyFn,
   getCardById,
+  refreshCardPricesFn,
   updateCardCopyFn,
+  updateCardCopyImagesFn,
 } from "~/lib/api/cards";
-import { formatPriceCents } from "~/lib/card-constants";
+import { formatPriceCents, isPriceStale } from "~/lib/card-constants";
 import type { CardCopyDetail } from "~/server/collection";
 
 export const Route = createFileRoute("/cards/$cardId/")({
@@ -52,12 +58,51 @@ function CardDetailPage() {
     }: {
       copyId: number;
       patch: {
+        name?: string;
+        setNumber?: string;
+        rarity?: string;
         quantity?: number;
         condition?: string;
         language?: string;
         blueprintId?: number | null;
+        cachedPriceCents?: number | null;
       };
     }) => updateCardCopyFn({ data: { copyId, ...patch } }),
+    onSuccess: async (updated) => {
+      await queryClient.invalidateQueries({ queryKey: ["cards"] });
+      if (updated.cardId !== numericCardId) {
+        const current = await queryClient.fetchQuery({
+          queryKey: ["card-detail", cardId],
+          queryFn: () => getCardById({ data: { cardId: numericCardId } }),
+        });
+        if (!current) {
+          navigate({
+            to: "/cards/$cardId",
+            params: { cardId: String(updated.cardId) },
+          });
+          return;
+        }
+      }
+      queryClient.invalidateQueries({ queryKey: ["card-detail", cardId] });
+    },
+  });
+
+  const updateImagesMutation = useMutation({
+    mutationFn: ({
+      copyId,
+      front,
+      back,
+    }: {
+      copyId: number;
+      front: File | null;
+      back: File | null;
+    }) => {
+      const formData = new FormData();
+      formData.set("copyId", String(copyId));
+      if (front) formData.set("front", front);
+      if (back) formData.set("back", back);
+      return updateCardCopyImagesFn({ data: formData });
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["card-detail", cardId] });
       queryClient.invalidateQueries({ queryKey: ["cards"] });
@@ -68,7 +113,7 @@ function CardDetailPage() {
     mutationFn: (copyId: number) => deleteCardCopyFn({ data: { copyId } }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["cards"] });
-      const refreshed = await queryClient.fetchQuery({
+      const refreshed = await queryClient.query({
         queryKey: ["card-detail", cardId],
         queryFn: () => getCardById({ data: { cardId: numericCardId } }),
       });
@@ -78,8 +123,37 @@ function CardDetailPage() {
     },
   });
 
+  const refreshPricesMutation = useMutation({
+    mutationFn: (force: boolean) =>
+      refreshCardPricesFn({ data: { cardId: numericCardId, force } }),
+    onSuccess: (res) => {
+      if (res.refreshedCopies > 0) {
+        queryClient.invalidateQueries({ queryKey: ["card-detail", cardId] });
+        queryClient.invalidateQueries({ queryKey: ["cards"] });
+      }
+    },
+  });
+
+  const autoRefreshedCardRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const detail = detailQuery.data;
+    if (!detail || autoRefreshedCardRef.current === cardId) return;
+    const hasStale = detail.copies.some(
+      (c) => c.blueprintId != null && isPriceStale(c.priceUpdatedAt),
+    );
+    autoRefreshedCardRef.current = cardId;
+    if (hasStale) {
+      refreshPricesMutation.mutate(false);
+    }
+  }, [cardId, detailQuery.data]);
+
   const card = detailQuery.data;
-  const mutationError = updateMutation.error ?? deleteMutation.error;
+  const mutationError =
+    updateMutation.error ??
+    updateImagesMutation.error ??
+    deleteMutation.error ??
+    refreshPricesMutation.error;
 
   return (
     <main className="container max-w-5xl py-8 flex flex-col gap-6">
@@ -116,13 +190,34 @@ function CardDetailPage() {
                   <span className="num">{card.totalQuantity}</span> total
                 </p>
               </div>
-              <div className="text-right">
-                <div className="text-xs text-muted-foreground">
-                  Estimated Value
+              <div className="flex items-end gap-3">
+                <div className="text-right">
+                  <div className="text-xs text-muted-foreground">
+                    Estimated Value
+                  </div>
+                  <div className="text-xl font-semibold num">
+                    {formatPriceCents(card.estimatedValueCents)}
+                  </div>
                 </div>
-                <div className="text-xl font-semibold num">
-                  {formatPriceCents(card.estimatedValueCents)}
-                </div>
+                {card.copies.some((c) => c.blueprintId != null) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={refreshPricesMutation.isPending}
+                    onClick={() => refreshPricesMutation.mutate(true)}
+                  >
+                    <IconRefresh
+                      data-icon="inline-start"
+                      className={
+                        refreshPricesMutation.isPending ? "animate-spin" : ""
+                      }
+                    />
+                    {refreshPricesMutation.isPending
+                      ? "Refreshing..."
+                      : "Refresh now"}
+                  </Button>
+                )}
               </div>
             </div>
             <hr className="rule--double" />
@@ -139,11 +234,23 @@ function CardDetailPage() {
             {card.copies.map((copy) => (
               <CardCopyRow
                 key={copy.id}
+                cardName={card.name}
                 copy={copy}
-                isSaving={updateMutation.isPending || deleteMutation.isPending}
+                isSaving={
+                  updateMutation.isPending ||
+                  updateImagesMutation.isPending ||
+                  deleteMutation.isPending
+                }
                 onUpdate={(patch) =>
                   updateMutation.mutate({ copyId: copy.id, patch })
                 }
+                onUpdateImages={async (front, back) => {
+                  await updateImagesMutation.mutateAsync({
+                    copyId: copy.id,
+                    front,
+                    back,
+                  });
+                }}
                 onDelete={() => deleteMutation.mutate(copy.id)}
                 onZoom={(url, label) => setZoomedImage({ url, label })}
                 onOpenRelink={() => setRelinkCopy(copy)}

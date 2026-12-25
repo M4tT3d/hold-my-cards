@@ -18,3 +18,6 @@ pnpm-lock.yaml
 /playwright-report/
 /blob-report/
 /playwright/.cache/
+/*/postgres/
+/data/garage/data
+/data/garage/meta

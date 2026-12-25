@@ -7,8 +7,10 @@ import {
   listCards,
   searchBlueprints,
   updateCardCopy,
+  updateCardCopyImages,
   upsertCardCopy,
 } from "~/server/collection";
+import { refreshAllStalePrices, refreshCardPrices } from "~/server/pricing";
 
 async function readOptionalFileBuffer(
   entry: FormDataEntryValue | null,
@@ -72,10 +74,14 @@ export const updateCardCopyFn = createServerFn({ method: "POST" })
   .validator(
     z.object({
       copyId: z.number().int().positive(),
+      name: z.string().min(1).optional(),
+      setNumber: z.string().min(1).optional(),
+      rarity: z.string().min(1).optional(),
       quantity: z.number().int().positive().optional(),
       condition: z.string().optional(),
       language: z.string().optional(),
       blueprintId: z.number().int().positive().nullable().optional(),
+      cachedPriceCents: z.number().int().min(0).nullable().optional(),
     }),
   )
   .handler(async ({ data: { copyId, ...patch } }) => {
@@ -100,6 +106,25 @@ export const deleteCardCopyFn = createServerFn({ method: "POST" })
     return deleted;
   });
 
+export const updateCardCopyImagesFn = createServerFn({ method: "POST" })
+  .validator((data: FormData) => {
+    if (!(data instanceof FormData)) {
+      throw new Error("Expected FormData");
+    }
+    return data;
+  })
+  .handler(async ({ data: formData }) => {
+    const copyId = z.coerce.number().int().positive().parse(formData.get("copyId"));
+    const [frontBuffer, backBuffer] = await Promise.all([
+      readOptionalFileBuffer(formData.get("front")),
+      readOptionalFileBuffer(formData.get("back")),
+    ]);
+    if (!frontBuffer && !backBuffer) {
+      throw new Error("Select at least one image (front or back)");
+    }
+    return updateCardCopyImages(copyId, frontBuffer, backBuffer);
+  });
+
 export const searchBlueprintsFn = createServerFn({ method: "GET" })
   .validator(
     z.object({
@@ -108,3 +133,16 @@ export const searchBlueprintsFn = createServerFn({ method: "GET" })
     }),
   )
   .handler(async ({ data }) => searchBlueprints(data.q, data.limit ?? 15));
+
+export const refreshCardPricesFn = createServerFn({ method: "POST" })
+  .validator(
+    z.object({
+      cardId: z.number().int().positive(),
+      force: z.boolean().optional(),
+    }),
+  )
+  .handler(async ({ data }) => refreshCardPrices(data.cardId, data.force));
+
+export const refreshStalePricesFn = createServerFn({ method: "POST" }).handler(
+  async () => refreshAllStalePrices(),
+);

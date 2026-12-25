@@ -1,11 +1,13 @@
-import { IconAlertCircle, IconCheck, IconX } from "@tabler/icons-react";
+import { IconAlertCircle, IconCheck, IconCrop, IconX } from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { BlueprintSearchBox } from "~/components/BlueprintSearchBox";
 import {
   ConditionSelect,
   LanguageSelect,
+  RaritySelect,
 } from "~/components/CardCopyControls";
+import { ImageCropDialog } from "~/components/ImageCropDialog";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import {
@@ -38,6 +40,20 @@ export function ManualCardForm({ onSuccess }: ManualCardFormProps) {
   const [frontFile, setFrontFile] = useState<File | null>(null);
   const [backFile, setBackFile] = useState<File | null>(null);
   const [fileInputKey, setFileInputKey] = useState(0);
+  const [cropTarget, setCropTarget] = useState<{
+    side: "front" | "back";
+    src: string;
+  } | null>(null);
+
+  function openCrop(side: "front" | "back", file: File | null) {
+    if (!file) return;
+    setCropTarget({ side, src: URL.createObjectURL(file) });
+  }
+
+  function closeCrop() {
+    if (cropTarget) URL.revokeObjectURL(cropTarget.src);
+    setCropTarget(null);
+  }
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   const submitMutation = useMutation({
@@ -164,14 +180,8 @@ export function ManualCardForm({ onSuccess }: ManualCardFormProps) {
                 />
               </Field>
               <Field>
-                <FieldLabel htmlFor="manual-rarity">Rarity</FieldLabel>
-                <Input
-                  id="manual-rarity"
-                  type="text"
-                  value={rarity}
-                  onChange={(e) => setRarity(e.target.value)}
-                  placeholder="Ultra Rare"
-                />
+                <FieldLabel>Rarity</FieldLabel>
+                <RaritySelect value={rarity} onChange={setRarity} />
               </Field>
             </div>
           </FieldSet>
@@ -205,25 +215,51 @@ export function ManualCardForm({ onSuccess }: ManualCardFormProps) {
             <FieldLabel htmlFor={`front-${fileInputKey}`}>
               Front Scan (optional)
             </FieldLabel>
-            <Input
-              id={`front-${fileInputKey}`}
-              key={`front-${fileInputKey}`}
-              type="file"
-              accept="image/*"
-              onChange={(e) => setFrontFile(e.target.files?.[0] ?? null)}
-            />
+            <div className="flex items-center gap-2">
+              <Input
+                id={`front-${fileInputKey}`}
+                key={`front-${fileInputKey}`}
+                type="file"
+                accept="image/*"
+                onChange={(e) => setFrontFile(e.target.files?.[0] ?? null)}
+              />
+              {frontFile && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => openCrop("front", frontFile)}
+                >
+                  <IconCrop data-icon="inline-start" />
+                  Crop
+                </Button>
+              )}
+            </div>
           </Field>
           <Field>
             <FieldLabel htmlFor={`back-${fileInputKey}`}>
               Back Scan (optional)
             </FieldLabel>
-            <Input
-              id={`back-${fileInputKey}`}
-              key={`back-${fileInputKey}`}
-              type="file"
-              accept="image/*"
-              onChange={(e) => setBackFile(e.target.files?.[0] ?? null)}
-            />
+            <div className="flex items-center gap-2">
+              <Input
+                id={`back-${fileInputKey}`}
+                key={`back-${fileInputKey}`}
+                type="file"
+                accept="image/*"
+                onChange={(e) => setBackFile(e.target.files?.[0] ?? null)}
+              />
+              {backFile && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => openCrop("back", backFile)}
+                >
+                  <IconCrop data-icon="inline-start" />
+                  Crop
+                </Button>
+              )}
+            </div>
           </Field>
         </div>
       </FieldGroup>
@@ -247,6 +283,23 @@ export function ManualCardForm({ onSuccess }: ManualCardFormProps) {
           {submitMutation.isPending ? "Saving..." : "Add to Collection"}
         </Button>
       </div>
+
+      <ImageCropDialog
+        open={Boolean(cropTarget)}
+        imageSrc={cropTarget?.src ?? null}
+        title={
+          cropTarget?.side === "back" ? "Crop Back Image" : "Crop Front Image"
+        }
+        fileName={`${cropTarget?.side ?? "card"}.webp`}
+        onClose={closeCrop}
+        onCrop={(croppedFile) => {
+          if (cropTarget?.side === "back") {
+            setBackFile(croppedFile);
+          } else {
+            setFrontFile(croppedFile);
+          }
+        }}
+      />
     </form>
   );
 }

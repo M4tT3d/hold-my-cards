@@ -86,10 +86,14 @@ export interface ListCardsFilters {
 }
 
 export interface UpdateCardCopyInput {
+  name?: string;
+  setNumber?: string;
+  rarity?: string;
   quantity?: number;
   condition?: string;
   language?: string;
   blueprintId?: number | null;
+  cachedPriceCents?: number | null;
 }
 
 export function normalizeCondition(value?: string | null): CardCondition {
@@ -105,7 +109,7 @@ export function normalizeLanguage(value?: string | null): string {
   return trimmed && trimmed.length > 0 ? trimmed : DEFAULT_LANGUAGE;
 }
 
-function buildCardCopyMatchWhere(params: {
+export function buildCardCopyMatchWhere(params: {
   blueprintId: number | null;
   cardId: number;
   setNumber: string;
@@ -135,7 +139,7 @@ function buildCardCopyMatchWhere(params: {
     : base;
 }
 
-async function upsertCardRow(
+export async function upsertCardRow(
   executor: Pick<typeof db, "insert">,
   gameId: number,
   name: string,
@@ -535,6 +539,43 @@ export async function updateCardCopy(
       nextRarity = bp.rarity || existing.rarity;
       if (bp.id !== existing.blueprintId) resetPrice = true;
     }
+  } else {
+    if (input.name !== undefined) {
+      const trimmedName = input.name.trim();
+      if (trimmedName) {
+        const [parentCard] = await db
+          .select({ gameId: cards.gameId, name: cards.name })
+          .from(cards)
+          .where(eq(cards.id, existing.cardId))
+          .limit(1);
+        if (parentCard && trimmedName !== parentCard.name) {
+          const targetCard = await upsertCardRow(
+            db,
+            parentCard.gameId,
+            trimmedName,
+          );
+          nextCardId = targetCard.id;
+        }
+      }
+    }
+    if (input.setNumber !== undefined) {
+      const trimmedSet = input.setNumber.trim();
+      if (trimmedSet) nextSetNumber = trimmedSet;
+    }
+    if (input.rarity !== undefined) {
+      const trimmedRarity = input.rarity.trim();
+      if (trimmedRarity) nextRarity = trimmedRarity;
+    }
+  }
+
+  let nextCachedPriceCents = resetPrice ? null : existing.cachedPriceCents;
+  let nextPriceUpdatedAt = resetPrice ? null : existing.priceUpdatedAt;
+  if (input.cachedPriceCents !== undefined) {
+    nextCachedPriceCents =
+      input.cachedPriceCents != null
+        ? Math.max(0, Math.round(input.cachedPriceCents))
+        : null;
+    nextPriceUpdatedAt = nextCachedPriceCents != null ? new Date() : null;
   }
 
   const [collision] = await db
@@ -565,8 +606,8 @@ export async function updateCardCopy(
       blueprintId: nextBlueprintId,
       setNumber: nextSetNumber,
       rarity: nextRarity,
-      cachedPriceCents: resetPrice ? null : existing.cachedPriceCents,
-      priceUpdatedAt: resetPrice ? null : existing.priceUpdatedAt,
+      cachedPriceCents: nextCachedPriceCents,
+      priceUpdatedAt: nextPriceUpdatedAt,
     })
     .where(eq(cardCopies.id, copyId))
     .returning();
@@ -576,6 +617,48 @@ export async function updateCardCopy(
   }
 
   return { status: "ok" as const, copy: updated };
+}
+
+export async function updateCardCopyImages(
+  copyId: number,
+  frontBuffer: Buffer | null,
+  backBuffer: Buffer | null,
+) {
+  const [existing] = await db
+    .select()
+    .from(cardCopies)
+    .where(eq(cardCopies.id, copyId))
+    .limit(1);
+
+  if (!existing) throw new Error("CardCopy not found");
+  if (!frontBuffer && !backBuffer) return existing;
+
+  const [frontWebp, backWebp] = await Promise.all([
+    frontBuffer ? encodeCardWebp(frontBuffer) : null,
+    backBuffer ? encodeCardWebp(backBuffer) : null,
+  ]);
+
+  const scans = await uploadCardScanPair(existing.cardId, frontWebp, backWebp);
+  try {
+    const [updated] = await db
+      .update(cardCopies)
+      .set({
+        frontS3Key: scans.frontKey ?? existing.frontS3Key,
+        backS3Key: scans.backKey ?? existing.backS3Key,
+      })
+      .where(eq(cardCopies.id, copyId))
+      .returning();
+
+    const superseded = [
+      scans.frontKey ? existing.frontS3Key : null,
+      scans.backKey ? existing.backS3Key : null,
+    ];
+    await deleteS3Keys(superseded);
+    return updated;
+  } catch (err) {
+    await deleteS3Keys(scans.uploadedKeys);
+    throw err;
+  }
 }
 
 export async function deleteCardCopy(copyId: number) {

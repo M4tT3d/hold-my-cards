@@ -19,14 +19,26 @@ _Avoid_: master card, card group
 An inventory entry for one or more physical copies sharing the same `Blueprint` (or fallback print metadata), `condition`, and `language`, tracked via `quantity` and an optional representative front/back scan pair.
 _Avoid_: copy, stack, item, product
 
+**Binder**:
+A persistent digital album within a `Game` that organizes owned `CardCopy` entries (and optionally tracked `Blueprint` placeholders) into ordered `BinderPage`s, with customizable metadata (`name`, `description`, `color`, `gridCols`×`gridRows`, `isLocked`).
+_Avoid_: album, folder
+
 **BinderPage**:
-A front/back scan pair of a 9-pocket binder page holding up to 9 cards in a 3×3 grid.
-_Avoid_: sheet, scan, grid
+An ordered page inside a `Binder` (indexed by `pageIndex`, with an optional `label`) divided into a grid of `BinderSlot`s matching the binder's `gridCols`×`gridRows`.
+_Avoid_: sheet, spread
+
+**BinderSlot**:
+A single pocket position (`slotIndex`, 0-based) on a `BinderPage` that is empty, references a `CardCopy`, or references a `Blueprint` marked with `isMissing`.
+_Avoid_: pocket, cell, tile
+
+**ImportSheet**:
+A front/back scan pair of a physical 9-pocket page uploaded during an `ImportBatch`, holding up to 9 cards in a 3×3 grid for slicing into `StagedCard`s.
+_Avoid_: binder page, sheet, scan, grid
 
 **ImportBatch**:
-A single batch ingestion job tracking uploaded `BinderPage` scans from processing through staging review to final commit.
+A single batch ingestion job tracking uploaded `ImportSheet` scans from processing through staging review to final commit.
 _Avoid_: upload job, import run
 
 **StagedCard**:
-A single card slot extracted from a `BinderPage` during an `ImportBatch`, awaiting VLM analysis, `Blueprint` matching, and user confirmation before committing to `CardCopy`.
+A single card slot extracted from an `ImportSheet` during an `ImportBatch`, awaiting VLM analysis, `Blueprint` matching, and user confirmation before committing to `CardCopy`.
 _Avoid_: draft card, temp card

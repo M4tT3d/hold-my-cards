@@ -95,7 +95,7 @@ export async function deleteObject(key: string): Promise<void> {
   )
 }
 
-export async function moveObject(
+export async function copyObject(
   sourceKey: string,
   destinationKey: string,
 ): Promise<string> {
@@ -116,6 +116,15 @@ export async function moveObject(
       MetadataDirective: 'REPLACE',
     }),
   )
+  return destinationKey
+}
+
+export async function moveObject(
+  sourceKey: string,
+  destinationKey: string,
+): Promise<string> {
+  if (sourceKey === destinationKey) return destinationKey
+  await copyObject(sourceKey, destinationKey)
   await deleteObject(sourceKey)
   return destinationKey
 }
