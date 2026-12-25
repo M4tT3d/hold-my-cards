@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as BindersIndexRouteImport } from './routes/binders/index'
 import { Route as CardsIndexRouteImport } from './routes/cards/index'
 import { Route as ImportIndexRouteImport } from './routes/import/index'
+import { Route as BindersBinderIdIndexRouteImport } from './routes/binders/$binderId/index'
 import { Route as CardsCardIdIndexRouteImport } from './routes/cards/$cardId/index'
 import { Route as ApiImgSplatIndexRouteImport } from './routes/api/img/$/index'
 
@@ -36,6 +37,11 @@ const ImportIndexRoute = ImportIndexRouteImport.update({
   path: '/import/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const BindersBinderIdIndexRoute = BindersBinderIdIndexRouteImport.update({
+  id: '/binders/$binderId/',
+  path: '/binders/$binderId/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const CardsCardIdIndexRoute = CardsCardIdIndexRouteImport.update({
   id: '/cards/$cardId/',
   path: '/cards/$cardId/',
@@ -52,6 +58,7 @@ export interface FileRoutesByFullPath {
   '/binders/': typeof BindersIndexRoute
   '/cards/': typeof CardsIndexRoute
   '/import/': typeof ImportIndexRoute
+  '/binders/$binderId/': typeof BindersBinderIdIndexRoute
   '/cards/$cardId/': typeof CardsCardIdIndexRoute
   '/api/img/$/': typeof ApiImgSplatIndexRoute
 }
@@ -60,6 +67,7 @@ export interface FileRoutesByTo {
   '/binders': typeof BindersIndexRoute
   '/cards': typeof CardsIndexRoute
   '/import': typeof ImportIndexRoute
+  '/binders/$binderId': typeof BindersBinderIdIndexRoute
   '/cards/$cardId': typeof CardsCardIdIndexRoute
   '/api/img/$': typeof ApiImgSplatIndexRoute
 }
@@ -69,6 +77,7 @@ export interface FileRoutesById {
   '/binders/': typeof BindersIndexRoute
   '/cards/': typeof CardsIndexRoute
   '/import/': typeof ImportIndexRoute
+  '/binders/$binderId/': typeof BindersBinderIdIndexRoute
   '/cards/$cardId/': typeof CardsCardIdIndexRoute
   '/api/img/$/': typeof ApiImgSplatIndexRoute
 }
@@ -79,16 +88,25 @@ export interface FileRouteTypes {
     | '/binders/'
     | '/cards/'
     | '/import/'
+    | '/binders/$binderId/'
     | '/cards/$cardId/'
     | '/api/img/$/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/binders' | '/cards' | '/import' | '/cards/$cardId' | '/api/img/$'
+  to:
+    | '/'
+    | '/binders'
+    | '/cards'
+    | '/import'
+    | '/binders/$binderId'
+    | '/cards/$cardId'
+    | '/api/img/$'
   id:
     | '__root__'
     | '/'
     | '/binders/'
     | '/cards/'
     | '/import/'
+    | '/binders/$binderId/'
     | '/cards/$cardId/'
     | '/api/img/$/'
   fileRoutesById: FileRoutesById
@@ -98,6 +116,7 @@ export interface RootRouteChildren {
   BindersIndexRoute: typeof BindersIndexRoute
   CardsIndexRoute: typeof CardsIndexRoute
   ImportIndexRoute: typeof ImportIndexRoute
+  BindersBinderIdIndexRoute: typeof BindersBinderIdIndexRoute
   CardsCardIdIndexRoute: typeof CardsCardIdIndexRoute
   ApiImgSplatIndexRoute: typeof ApiImgSplatIndexRoute
 }
@@ -132,6 +151,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ImportIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/binders/$binderId/': {
+      id: '/binders/$binderId/'
+      path: '/binders/$binderId'
+      fullPath: '/binders/$binderId/'
+      preLoaderRoute: typeof BindersBinderIdIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/cards/$cardId/': {
       id: '/cards/$cardId/'
       path: '/cards/$cardId'
@@ -154,6 +180,7 @@ const rootRouteChildren: RootRouteChildren = {
   BindersIndexRoute: BindersIndexRoute,
   CardsIndexRoute: CardsIndexRoute,
   ImportIndexRoute: ImportIndexRoute,
+  BindersBinderIdIndexRoute: BindersBinderIdIndexRoute,
   CardsCardIdIndexRoute: CardsCardIdIndexRoute,
   ApiImgSplatIndexRoute: ApiImgSplatIndexRoute,
 }
