@@ -42,7 +42,7 @@ export interface MarketplaceProduct {
   };
   properties_hash?: {
     condition?: string;
-    yugioh_language?: string;
+    [key: string]: unknown;
   };
 }
 

@@ -16,6 +16,7 @@ export interface ItalianLocalizationIndex {
     expansionCode: string,
     collectorNumber: string,
     nameEn: string,
+    expansionName?: string,
   ): string | undefined;
 }
 
