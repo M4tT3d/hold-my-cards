@@ -109,7 +109,7 @@ async function runCardTraderCatalogSync(
 
   await db
     .insert(games)
-    .values({ id: ygoGame.id, name: ygoGame.name })
+    .values({ id: ygoGame.id, name: ygoGame.name, slug: "yugioh" })
     .onConflictDoUpdate({
       target: games.id,
       set: { name: ygoGame.name },

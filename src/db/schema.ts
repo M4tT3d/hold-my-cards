@@ -14,8 +14,11 @@ import {
 } from "drizzle-orm/pg-core";
 
 import type { CardCondition } from "../lib/card-constants";
+import { DEFAULT_GAME_ID } from "../lib/card-constants";
+import type { CardVariant, GameSlug } from "../lib/games";
 
 export { CARD_CONDITIONS, type CardCondition } from "../lib/card-constants";
+export { CARD_VARIANTS, type CardVariant, type GameSlug } from "../lib/games";
 
 export type ImportBatchStatus = "processing" | "review" | "completed";
 export type StagedCardAiStatus = "pending" | "done" | "error";
@@ -23,6 +26,9 @@ export type StagedCardAiStatus = "pending" | "done" | "error";
 export const games = pgTable("games", {
   id: integer("id").primaryKey(),
   name: text("name").notNull().unique(),
+  slug: text("slug").$type<GameSlug>().notNull().unique(),
+  singleCardsCategoryId: integer("single_cards_category_id"),
+  lastSyncedAt: timestamp("last_synced_at"),
 });
 
 export const ctBlueprints = pgTable(
@@ -78,6 +84,10 @@ export const cardCopies = pgTable(
       .notNull()
       .default("Near Mint"),
     language: text("language").notNull().default("it"),
+    variant: text("variant")
+      .$type<CardVariant>()
+      .notNull()
+      .default("standard"),
     quantity: integer("quantity").notNull().default(1),
     frontS3Key: text("front_s3_key"),
     backS3Key: text("back_s3_key"),
@@ -87,16 +97,20 @@ export const cardCopies = pgTable(
   },
   (t) => [
     uniqueIndex("card_copies_blueprint_unique")
-      .on(t.blueprintId, t.condition, t.language)
+      .on(t.blueprintId, t.condition, t.language, t.variant)
       .where(sql`${t.blueprintId} IS NOT NULL`),
     uniqueIndex("card_copies_fallback_unique")
-      .on(t.cardId, t.setNumber, t.rarity, t.condition, t.language)
+      .on(t.cardId, t.setNumber, t.rarity, t.condition, t.language, t.variant)
       .where(sql`${t.blueprintId} IS NULL`),
   ],
 );
 
 export const importBatches = pgTable("import_batches", {
   id: uuid("id").defaultRandom().primaryKey(),
+  gameId: integer("game_id")
+    .notNull()
+    .default(DEFAULT_GAME_ID)
+    .references(() => games.id),
   status: text("status")
     .$type<ImportBatchStatus>()
     .notNull()
@@ -119,6 +133,10 @@ export const stagedCards = pgTable("staged_cards", {
   detectedSetNumber: text("detected_set_number"),
   detectedRarity: text("detected_rarity"),
   detectedLanguage: text("detected_language"),
+  variant: text("variant")
+    .$type<CardVariant>()
+    .notNull()
+    .default("standard"),
   condition: text("condition").notNull().default("Near Mint"),
   quantity: integer("quantity").notNull().default(1),
   matchedBlueprintId: integer("matched_blueprint_id").references(

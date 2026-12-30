@@ -1,0 +1,13 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1798650534205,
+      "tag": "0000_multi_game_support",
+      "breakpoints": true
+    }
+  ]
+}

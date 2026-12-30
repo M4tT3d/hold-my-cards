@@ -200,7 +200,7 @@ export async function upsertCardCopy(
   ) => {
     await tx
       .insert(games)
-      .values({ id: gameId, name: DEFAULT_GAME_NAME })
+      .values({ id: gameId, name: DEFAULT_GAME_NAME, slug: "yugioh" })
       .onConflictDoNothing({ target: games.id });
 
     const card = await upsertCardRow(tx, gameId, cardName);
