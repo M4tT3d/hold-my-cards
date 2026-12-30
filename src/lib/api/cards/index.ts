@@ -20,7 +20,10 @@ const ListCardsFilterParams = z.object({
   sort: z.enum(["name", "quantity", "value"]).optional(),
 });
 
-function getOptionalString(formData: FormData, key: string): string | undefined {
+function getOptionalString(
+  formData: FormData,
+  key: string,
+): string | undefined {
   const val = formData.get(key);
   return typeof val === "string" ? val : undefined;
 }
@@ -104,7 +107,11 @@ export const deleteCardCopyFn = createServerFn({ method: "POST" })
 export const updateCardCopyImagesFn = createServerFn({ method: "POST" })
   .validator(expectFormData)
   .handler(async ({ data: formData }) => {
-    const copyId = z.coerce.number().int().positive().parse(formData.get("copyId"));
+    const copyId = z.coerce
+      .number()
+      .int()
+      .positive()
+      .parse(formData.get("copyId"));
     const [frontBuffer, backBuffer] = await Promise.all([
       readOptionalFileBuffer(formData.get("front")),
       readOptionalFileBuffer(formData.get("back")),

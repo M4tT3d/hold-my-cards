@@ -116,10 +116,16 @@ function CardDetailPage() {
       const refreshed = await queryClient.query({
         queryKey: ["card-detail", cardId],
         queryFn: () => getCardById({ data: { cardId: numericCardId } }),
+        staleTime: 0,
       });
       if (!refreshed || refreshed.copies.length === 0) {
+        queryClient.removeQueries({ queryKey: ["card-detail", cardId] });
         navigate({ to: "/cards" });
+        return;
       }
+      await queryClient.invalidateQueries({
+        queryKey: ["card-detail", cardId],
+      });
     },
   });
 

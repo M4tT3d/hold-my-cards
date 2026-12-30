@@ -16,7 +16,7 @@ interface BlueprintSearchBoxProps {
 
 export function BlueprintSearchBox({
   initialQuery = "",
-  placeholder = "Search by card name or collector number...",
+  placeholder = "Search by card name or code (e.g. ABYR-073)...",
   queryKeyPrefix = "blueprints-search",
   onSelect,
 }: BlueprintSearchBoxProps) {
@@ -27,7 +27,7 @@ export function BlueprintSearchBox({
     queryKey: [queryKeyPrefix, debouncedQuery],
     enabled: debouncedQuery.length >= 1,
     queryFn: () =>
-      searchBlueprintsFn({ data: { q: debouncedQuery, limit: 15 } }),
+      searchBlueprintsFn({ data: { q: debouncedQuery, limit: 45 } }),
   });
 
   return (
@@ -64,7 +64,9 @@ export function BlueprintSearchBox({
                 />
               )}
               <div className="min-w-0 flex-1">
-                <div className="font-heading font-bold truncate">{bp.nameEn}</div>
+                <div className="font-heading font-bold truncate">
+                  {bp.nameEn}
+                </div>
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground truncate">
                   <span className="num">
                     {bp.expansionCode.toUpperCase()}-{bp.collectorNumber}

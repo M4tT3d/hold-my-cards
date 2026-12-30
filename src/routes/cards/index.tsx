@@ -41,7 +41,7 @@ import { useDebouncedValue } from "~/hooks/use-debounced-value";
 import { getAllCards, refreshStalePricesFn } from "~/lib/api/cards";
 import { formatPriceCents } from "~/lib/card-constants";
 
-const ALL_VALUE = "__all__";
+const ALL_VALUE = "All";
 
 export const Route = createFileRoute("/cards/")({
   validateSearch: (
@@ -170,7 +170,7 @@ function CardsPage() {
                 <span className="h-3.5 w-px bg-border" aria-hidden="true" />
                 <span>
                   Est. total{" "}
-                  <strong className="num font-semibold text-[var(--color-price)]">
+                  <strong className="num font-semibold text-price">
                     {formatPriceCents(data.totalValueCents)}
                   </strong>
                 </span>
