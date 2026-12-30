@@ -1,6 +1,9 @@
 import { and, asc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { db } from "~/db";
 import { ctBlueprints } from "~/db/schema";
+import { getGameConfigById } from "~/lib/games";
+import { getGameAdapterById } from "./game-adapters";
+import { normalizeCollectorNumber } from "./tcgdex";
 
 export interface BlueprintSearchResult {
   id: number;
@@ -275,9 +278,39 @@ function scoreCandidateText(
   return best;
 }
 
+export async function countBlueprintsForGame(gameId: number): Promise<number> {
+  const [row] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(ctBlueprints)
+    .where(eq(ctBlueprints.gameId, gameId));
+  return row?.count ?? 0;
+}
+
+export async function listRaritiesForGame(gameId: number): Promise<string[]> {
+  const rows = await db
+    .selectDistinct({ rarity: ctBlueprints.rarity })
+    .from(ctBlueprints)
+    .where(eq(ctBlueprints.gameId, gameId))
+    .orderBy(asc(ctBlueprints.rarity));
+
+  const fallback = getGameConfigById(gameId)?.fallbackRarities ?? [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const rarity of [...fallback, ...rows.map((r) => r.rarity)]) {
+    const trimmed = rarity.trim();
+    const key = trimmed.toLowerCase();
+    if (trimmed && !seen.has(key)) {
+      seen.add(key);
+      result.push(trimmed);
+    }
+  }
+  return result;
+}
+
 export async function searchBlueprints(
   query: string,
   limit = 25,
+  gameId?: number,
 ): Promise<BlueprintSearchResult[]> {
   const q = query.trim();
   if (!q) return [];
@@ -285,6 +318,8 @@ export async function searchBlueprints(
   const pattern = `%${q}%`;
   const parsedCode = parseBlueprintCodeQuery(q);
   const tokens = normalizeSearchTokens(q).filter((t) => t.length >= 2);
+  const gameFilter =
+    gameId != null ? eq(ctBlueprints.gameId, gameId) : undefined;
 
   const scored = new Map<
     number,
@@ -299,10 +334,11 @@ export async function searchBlueprints(
 
   // 1. Full or partial card code branch (e.g. ABYR-073, ABYR-IT073, ABYR 073, ABYR073, ABYR-0)
   if (parsedCode) {
+    const expCond = sql`lower(${ctBlueprints.expansionCode}) = ${parsedCode.expansionCode}`;
     const expRows = await db
       .select(blueprintSummaryColumns)
       .from(ctBlueprints)
-      .where(sql`lower(${ctBlueprints.expansionCode}) = ${parsedCode.expansionCode}`)
+      .where(gameFilter ? and(expCond, gameFilter) : expCond)
       .orderBy(asc(ctBlueprints.collectorNumber));
 
     for (const row of expRows) {
@@ -339,22 +375,18 @@ export async function searchBlueprints(
       localizedNames: ctBlueprints.localizedNames,
     })
     .from(ctBlueprints)
-    .where(or(...conditions))
+    .where(gameFilter ? and(or(...conditions), gameFilter) : or(...conditions))
     .orderBy(asc(ctBlueprints.nameEn), asc(ctBlueprints.expansionCode))
     .limit(Math.max(safeLimit * 3, 100));
 
   for (const row of sqlRows) {
     const { localizedNames, ...bp } = row;
     let score = scoreCandidateText(q, bp.nameEn, localizedNames);
-    if (score === 0) {
-      if (
-        bp.collectorNumber.toLowerCase() === q.toLowerCase() ||
-        bp.expansionCode.toLowerCase() === q.toLowerCase()
-      ) {
-        score = 600;
-      } else {
-        score = 300;
-      }
+    if (bp.collectorNumber.toLowerCase() === q.toLowerCase()) {
+      score = Math.max(score, 1000);
+    } else if (score === 0) {
+      score =
+        bp.expansionCode.toLowerCase() === q.toLowerCase() ? 600 : 300;
     }
     addResult(bp, score);
   }
@@ -367,7 +399,8 @@ export async function searchBlueprints(
         nameEn: ctBlueprints.nameEn,
         localizedNames: ctBlueprints.localizedNames,
       })
-      .from(ctBlueprints);
+      .from(ctBlueprints)
+      .where(gameFilter);
 
     const fuzzyHits: Array<{ id: number; score: number }> = [];
     for (const row of allNames) {
@@ -489,66 +522,253 @@ export function disambiguateBlueprintCandidates(
   };
 }
 
-export async function matchBlueprintsForCard(params: {
-  setNumber?: string | null;
-  name?: string | null;
-  rarity?: string | null;
-}): Promise<BlueprintMatchResult> {
-  const parsed = normalizeSetNumber(params.setNumber);
-  let candidates: BlueprintSearchResult[] = [];
+type BlueprintRowWithLocalized = BlueprintSearchResult & {
+  localizedNames: Record<string, string>;
+};
 
-  if (parsed) {
-    const expRows = await db
-      .select(blueprintSummaryColumns)
-      .from(ctBlueprints)
-      .where(sql`lower(${ctBlueprints.expansionCode}) = ${parsed.expansionCode}`)
-      .orderBy(asc(ctBlueprints.collectorNumber));
+async function findBlueprintsByName(
+  name: string,
+  gameId?: number,
+  limit = 25,
+): Promise<BlueprintRowWithLocalized[]> {
+  const nameTrimmed = name.trim();
+  if (!nameTrimmed) return [];
 
-    candidates = filterBlueprintsByCardNumber(expRows, parsed.cardNumber);
+  const gameFilter =
+    gameId != null ? eq(ctBlueprints.gameId, gameId) : undefined;
+  const pattern = `%${nameTrimmed}%`;
+  const nameCond = or(
+    ilike(ctBlueprints.nameEn, pattern),
+    sql`${ctBlueprints.localizedNames}::text ILIKE ${pattern}`,
+  );
+
+  let rows = await db
+    .select({
+      ...blueprintSummaryColumns,
+      localizedNames: ctBlueprints.localizedNames,
+    })
+    .from(ctBlueprints)
+    .where(gameFilter ? and(nameCond, gameFilter) : nameCond)
+    .orderBy(asc(ctBlueprints.nameEn), asc(ctBlueprints.expansionCode))
+    .limit(limit);
+
+  if (rows.length === 0) {
+    const tokens = nameTrimmed
+      .replace(/[^a-z0-9\s]/gi, " ")
+      .split(/\s+/)
+      .filter((t) => t.length >= 3)
+      .slice(0, 3);
+    if (tokens.length > 0) {
+      const tokenCond = and(
+        ...tokens.map((tok) => {
+          const tokPat = `%${tok}%`;
+          return or(
+            ilike(ctBlueprints.nameEn, tokPat),
+            sql`${ctBlueprints.localizedNames}::text ILIKE ${tokPat}`,
+          );
+        }),
+      );
+      rows = await db
+        .select({
+          ...blueprintSummaryColumns,
+          localizedNames: ctBlueprints.localizedNames,
+        })
+        .from(ctBlueprints)
+        .where(gameFilter ? and(tokenCond, gameFilter) : tokenCond)
+        .orderBy(asc(ctBlueprints.nameEn), asc(ctBlueprints.expansionCode))
+        .limit(limit);
+    }
   }
 
-  if (candidates.length === 0 && params.name && params.name.trim().length > 0) {
-    const nameTrimmed = params.name.trim();
-    const pattern = `%${nameTrimmed}%`;
-    let nameRows = await db
-      .select(blueprintSummaryColumns)
-      .from(ctBlueprints)
-      .where(
-        or(
-          ilike(ctBlueprints.nameEn, pattern),
-          sql`${ctBlueprints.localizedNames}::text ILIKE ${pattern}`,
-        ),
-      )
-      .orderBy(asc(ctBlueprints.nameEn), asc(ctBlueprints.expansionCode))
-      .limit(25);
+  return rows;
+}
 
-    if (nameRows.length === 0) {
-      const tokens = nameTrimmed
-        .replace(/[^a-z0-9\s]/gi, " ")
-        .split(/\s+/)
-        .filter((t) => t.length >= 3)
-        .slice(0, 3);
-      if (tokens.length > 0) {
-        nameRows = await db
+function selectExactNameRows(
+  rows: BlueprintRowWithLocalized[],
+  name: string,
+): BlueprintSearchResult[] {
+  const lowerName = name.trim().toLowerCase();
+  const exact = rows.filter(
+    (r) =>
+      r.nameEn.toLowerCase() === lowerName ||
+      Object.values(r.localizedNames ?? {}).some(
+        (loc) => loc.trim().toLowerCase() === lowerName,
+      ),
+  );
+  const chosen = exact.length > 0 ? exact : rows;
+  return chosen.map((row) => ({
+    id: row.id,
+    gameId: row.gameId,
+    expansionId: row.expansionId,
+    expansionCode: row.expansionCode,
+    expansionName: row.expansionName,
+    nameEn: row.nameEn,
+    collectorNumber: row.collectorNumber,
+    rarity: row.rarity,
+    imageUrl: row.imageUrl,
+  }));
+}
+
+async function queryByExpansionCode(
+  expansionCode: string,
+  gameId?: number,
+): Promise<BlueprintSearchResult[]> {
+  const code = expansionCode.trim().toLowerCase();
+  if (!code) return [];
+  const expCond = sql`lower(${ctBlueprints.expansionCode}) = ${code}`;
+  const gameFilter =
+    gameId != null ? eq(ctBlueprints.gameId, gameId) : undefined;
+  return db
+    .select(blueprintSummaryColumns)
+    .from(ctBlueprints)
+    .where(gameFilter ? and(expCond, gameFilter) : expCond)
+    .orderBy(asc(ctBlueprints.collectorNumber));
+}
+
+export async function matchBlueprintsForCard(params: {
+  setNumber?: string | null;
+  setCode?: string | null;
+  name?: string | null;
+  rarity?: string | null;
+  gameId?: number;
+}): Promise<BlueprintMatchResult> {
+  const slug =
+    (params.gameId != null ? getGameAdapterById(params.gameId)?.slug : undefined) ??
+    "yugioh";
+  const gameFilter =
+    params.gameId != null ? eq(ctBlueprints.gameId, params.gameId) : undefined;
+  const nameTrimmed = params.name?.trim() ?? "";
+
+  let candidates: BlueprintSearchResult[] = [];
+
+  if (slug === "onepiece") {
+    const rawCode = (params.setNumber ?? "")
+      .trim()
+      .replace(/\s*-\s*/g, "-")
+      .replace(/\s+/g, "");
+    if (rawCode) {
+      const directCond = sql`lower(${ctBlueprints.collectorNumber}) = ${rawCode.toLowerCase()}`;
+      candidates = await db
+        .select(blueprintSummaryColumns)
+        .from(ctBlueprints)
+        .where(gameFilter ? and(directCond, gameFilter) : directCond)
+        .orderBy(asc(ctBlueprints.expansionCode));
+    }
+
+    if (candidates.length === 0) {
+      const parsed = normalizeSetNumber(rawCode);
+      const expCode = (
+        parsed?.expansionCode ||
+        params.setCode?.trim() ||
+        ""
+      ).toLowerCase();
+      const cardNum = parsed?.cardNumber || normalizeCollectorNumber(rawCode);
+      if (expCode && cardNum) {
+        const expNorm = expCode.replace(/-/g, "");
+        const expCond = sql`replace(lower(${ctBlueprints.expansionCode}), '-', '') = ${expNorm}`;
+        const expRows = await db
           .select(blueprintSummaryColumns)
           .from(ctBlueprints)
-          .where(
-            and(
-              ...tokens.map((tok) => {
-                const tokPat = `%${tok}%`;
-                return or(
-                  ilike(ctBlueprints.nameEn, tokPat),
-                  sql`${ctBlueprints.localizedNames}::text ILIKE ${tokPat}`,
-                );
-              }),
-            ),
-          )
-          .orderBy(asc(ctBlueprints.nameEn), asc(ctBlueprints.expansionCode))
-          .limit(25);
+          .where(gameFilter ? and(expCond, gameFilter) : expCond)
+          .orderBy(asc(ctBlueprints.collectorNumber));
+        candidates = filterBlueprintsByCardNumber(expRows, cardNum);
       }
     }
 
-    candidates = preferExactBlueprintName(nameRows, nameTrimmed);
+    if (candidates.length === 0 && nameTrimmed) {
+      const nameRows = await findBlueprintsByName(nameTrimmed, params.gameId, 50);
+      candidates = selectExactNameRows(nameRows, nameTrimmed);
+      if (candidates.length > 1 && rawCode) {
+        const byCode = candidates.filter(
+          (c) => c.collectorNumber.toLowerCase() === rawCode.toLowerCase(),
+        );
+        if (byCode.length > 0) candidates = byCode;
+      }
+    }
+  } else if (slug === "mtg") {
+    const parsedFromSet = normalizeSetNumber(params.setNumber);
+    const expCode = (
+      params.setCode?.trim() ||
+      parsedFromSet?.expansionCode ||
+      ""
+    ).toLowerCase();
+    const normNum = params.setNumber
+      ? normalizeCollectorNumber(parsedFromSet?.cardNumber ?? params.setNumber)
+      : "";
+
+    if (expCode && normNum) {
+      const expRows = await queryByExpansionCode(expCode, params.gameId);
+      candidates = expRows.filter(
+        (r) => normalizeCollectorNumber(r.collectorNumber) === normNum,
+      );
+      if (candidates.length > 1 && nameTrimmed) {
+        const lowerName = nameTrimmed.toLowerCase();
+        const exactName = candidates.filter(
+          (r) => r.nameEn.toLowerCase() === lowerName,
+        );
+        if (exactName.length > 0) candidates = exactName;
+      }
+    }
+
+    if (candidates.length === 0 && nameTrimmed) {
+      const nameRows = await findBlueprintsByName(nameTrimmed, params.gameId, 200);
+      candidates = selectExactNameRows(nameRows, nameTrimmed);
+      if (expCode) {
+        const byExp = candidates.filter(
+          (r) => r.expansionCode.toLowerCase() === expCode,
+        );
+        if (byExp.length > 0) candidates = byExp;
+      }
+      if (normNum) {
+        const byNum = candidates.filter(
+          (r) => normalizeCollectorNumber(r.collectorNumber) === normNum,
+        );
+        if (byNum.length > 0) candidates = byNum;
+      }
+    }
+  } else if (slug === "pokemon") {
+    const normNum = params.setNumber
+      ? normalizeCollectorNumber(params.setNumber)
+      : "";
+    const expCode = params.setCode?.trim().toLowerCase() ?? "";
+
+    if (nameTrimmed) {
+      const nameRows = await findBlueprintsByName(nameTrimmed, params.gameId, 200);
+      candidates = selectExactNameRows(nameRows, nameTrimmed);
+      if (normNum) {
+        const byNum = candidates.filter(
+          (r) => normalizeCollectorNumber(r.collectorNumber) === normNum,
+        );
+        if (byNum.length > 0) candidates = byNum;
+      }
+      if (expCode && candidates.length > 1) {
+        const byExp = candidates.filter(
+          (r) => r.expansionCode.toLowerCase() === expCode,
+        );
+        if (byExp.length > 0) candidates = byExp;
+      }
+    }
+
+    if (candidates.length === 0 && expCode && normNum) {
+      const expRows = await queryByExpansionCode(expCode, params.gameId);
+      candidates = expRows.filter(
+        (r) => normalizeCollectorNumber(r.collectorNumber) === normNum,
+      );
+    }
+  } else {
+    const parsed = normalizeSetNumber(params.setNumber);
+    if (parsed) {
+      const expRows = await queryByExpansionCode(
+        parsed.expansionCode,
+        params.gameId,
+      );
+      candidates = filterBlueprintsByCardNumber(expRows, parsed.cardNumber);
+    }
+
+    if (candidates.length === 0 && nameTrimmed) {
+      const nameRows = await findBlueprintsByName(nameTrimmed, params.gameId, 25);
+      candidates = selectExactNameRows(nameRows, nameTrimmed);
+    }
   }
 
   return disambiguateBlueprintCandidates(candidates, params.rarity);

@@ -1,6 +1,8 @@
 import { Link } from "@tanstack/react-router";
 import { createColumnHelper } from "@tanstack/react-table";
+import { useMemo } from "react";
 import { RarityBadges } from "~/components/RarityBadges";
+import { Badge } from "~/components/ui/badge";
 import { Card, CardContent } from "~/components/ui/card";
 import { DataTable, type DataTableFeatures } from "~/components/ui/data-table";
 import { formatPriceCents } from "~/lib/card-constants";
@@ -8,55 +10,13 @@ import type { CardSummary } from "~/server/collection";
 
 const cardColumnHelper = createColumnHelper<DataTableFeatures, CardSummary>();
 
-const cardsLedgerColumns = cardColumnHelper.columns([
-  cardColumnHelper.accessor("name", {
-    header: "Card",
-    cell: ({ row }) => {
-      const card = row.original;
-      return (
-        <Link
-          to="/cards/$cardId"
-          params={{ cardId: String(card.id) }}
-          className="flex items-center gap-3 font-heading font-semibold text-foreground no-underline hover:text-[var(--color-accent)]"
-        >
-          {card.thumbnailUrl ? (
-            <img
-              src={card.thumbnailUrl}
-              alt=""
-              loading="lazy"
-              className="h-10 w-7 rounded-sm object-cover border border-border shrink-0"
-            />
-          ) : (
-            <span className="h-10 w-7 rounded-sm bg-muted border border-border shrink-0" />
-          )}
-          <span>{card.name}</span>
-        </Link>
-      );
-    },
-  }),
-  cardColumnHelper.display({
-    id: "rarities",
-    header: "Rarities",
-    enableSorting: false,
-    cell: ({ row }) => <RarityBadges rarities={row.original.rarities} />,
-  }),
-  cardColumnHelper.accessor("totalQuantity", {
-    header: "Qty",
-    meta: { align: "right" },
-    cell: ({ row }) => <span className="num">{row.original.totalQuantity}</span>,
-  }),
-  cardColumnHelper.accessor("estimatedValueCents", {
-    header: "Est. Value",
-    meta: { align: "right" },
-    cell: ({ row }) => (
-      <span className="num font-semibold text-[var(--color-price)]">
-        {formatPriceCents(row.original.estimatedValueCents)}
-      </span>
-    ),
-  }),
-]);
-
-export function CardsGrid({ cards }: { cards: CardSummary[] }) {
+export function CardsGrid({
+  cards,
+  showGameBadge = false,
+}: {
+  cards: CardSummary[];
+  showGameBadge?: boolean;
+}) {
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
       {cards.map((card, index) => (
@@ -86,8 +46,18 @@ export function CardsGrid({ cards }: { cards: CardSummary[] }) {
               </span>
             </div>
             <CardContent className="p-3 flex flex-1 flex-col justify-between gap-2">
-              <div className="font-heading font-semibold text-sm leading-snug line-clamp-2 text-foreground">
-                {card.name}
+              <div className="flex flex-col gap-1">
+                {showGameBadge && (
+                  <Badge
+                    variant="secondary"
+                    className="text-[10px] px-1.5 py-0 w-fit"
+                  >
+                    {card.gameName}
+                  </Badge>
+                )}
+                <div className="font-heading font-semibold text-sm leading-snug line-clamp-2 text-foreground">
+                  {card.name}
+                </div>
               </div>
               <div className="flex flex-col gap-2">
                 <RarityBadges rarities={card.rarities} />
@@ -106,10 +76,82 @@ export function CardsGrid({ cards }: { cards: CardSummary[] }) {
   );
 }
 
-export function CardsLedger({ cards }: { cards: CardSummary[] }) {
+export function CardsLedger({
+  cards,
+  showGameBadge = false,
+}: {
+  cards: CardSummary[];
+  showGameBadge?: boolean;
+}) {
+  const columns = useMemo(
+    () =>
+      cardColumnHelper.columns([
+        cardColumnHelper.accessor("name", {
+          header: "Card",
+          cell: ({ row }) => {
+            const card = row.original;
+            return (
+              <Link
+                to="/cards/$cardId"
+                params={{ cardId: String(card.id) }}
+                className="flex items-center gap-3 font-heading font-semibold text-foreground no-underline hover:text-[var(--color-accent)]"
+              >
+                {card.thumbnailUrl ? (
+                  <img
+                    src={card.thumbnailUrl}
+                    alt=""
+                    loading="lazy"
+                    className="h-10 w-7 rounded-sm object-cover border border-border shrink-0"
+                  />
+                ) : (
+                  <span className="h-10 w-7 rounded-sm bg-muted border border-border shrink-0" />
+                )}
+                <span>{card.name}</span>
+              </Link>
+            );
+          },
+        }),
+        ...(showGameBadge
+          ? [
+              cardColumnHelper.accessor("gameName", {
+                header: "Game",
+                cell: ({ row }) => (
+                  <Badge variant="secondary" className="text-[11px]">
+                    {row.original.gameName}
+                  </Badge>
+                ),
+              }),
+            ]
+          : []),
+        cardColumnHelper.display({
+          id: "rarities",
+          header: "Rarities",
+          enableSorting: false,
+          cell: ({ row }) => <RarityBadges rarities={row.original.rarities} />,
+        }),
+        cardColumnHelper.accessor("totalQuantity", {
+          header: "Qty",
+          meta: { align: "right" },
+          cell: ({ row }) => (
+            <span className="num">{row.original.totalQuantity}</span>
+          ),
+        }),
+        cardColumnHelper.accessor("estimatedValueCents", {
+          header: "Est. Value",
+          meta: { align: "right" },
+          cell: ({ row }) => (
+            <span className="num font-semibold text-[var(--color-price)]">
+              {formatPriceCents(row.original.estimatedValueCents)}
+            </span>
+          ),
+        }),
+      ]),
+    [showGameBadge],
+  );
+
   return (
     <DataTable
-      columns={cardsLedgerColumns}
+      columns={columns}
       data={cards}
       emptyMessage="No cards found."
     />

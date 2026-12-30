@@ -13,6 +13,12 @@ import {
   normalizeLanguage,
   type CardCondition,
 } from "~/lib/card-constants";
+import {
+  DEFAULT_CARD_VARIANT,
+  getGameConfigById,
+  type CardVariant,
+  type GameSlug,
+} from "~/lib/games";
 import { findBlueprintById } from "./blueprints";
 import {
   defaultCardMediaStore,
@@ -25,12 +31,14 @@ import {
 export type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export interface UpsertCardCopyInput {
+  gameId?: number;
   blueprintId?: number | null;
   name?: string;
   setNumber?: string;
   rarity?: string;
   condition?: string;
   language?: string;
+  variant?: CardVariant;
   quantity?: number;
   frontBuffer?: Buffer | null;
   backBuffer?: Buffer | null;
@@ -47,6 +55,8 @@ export interface UpsertCardCopyOptions {
 export interface CardSummary {
   id: number;
   gameId: number;
+  gameSlug: GameSlug;
+  gameName: string;
   name: string;
   totalQuantity: number;
   estimatedValueCents: number | null;
@@ -65,6 +75,7 @@ export interface CardCopyDetail {
   rarity: string;
   condition: string;
   language: string;
+  variant: CardVariant;
   quantity: number;
   frontS3Key: string | null;
   backS3Key: string | null;
@@ -81,6 +92,8 @@ export interface CardCopyDetail {
 export interface CardDetail {
   id: number;
   gameId: number;
+  gameSlug: GameSlug;
+  gameName: string;
   name: string;
   totalQuantity: number;
   estimatedValueCents: number | null;
@@ -89,10 +102,11 @@ export interface CardDetail {
 
 export interface ListCardsFilters {
   q?: string;
+  gameId?: number;
   rarity?: string;
   language?: string;
   condition?: string;
-  sort?: "name" | "quantity" | "value";
+  sort?: "name" | "quantity" | "value" | "price_desc";
 }
 
 export interface UpdateCardCopyInput {
@@ -102,8 +116,21 @@ export interface UpdateCardCopyInput {
   quantity?: number;
   condition?: string;
   language?: string;
+  variant?: CardVariant;
   blueprintId?: number | null;
   cachedPriceCents?: number | null;
+}
+
+export function normalizeVariantForGame(
+  gameId: number,
+  variant?: string | null,
+): CardVariant {
+  const gameConfig = getGameConfigById(gameId);
+  const candidate = variant?.trim() as CardVariant | undefined;
+  if (candidate && gameConfig?.variants.includes(candidate)) {
+    return candidate;
+  }
+  return DEFAULT_CARD_VARIANT;
 }
 
 function buildCardCopyMatchWhere(params: {
@@ -113,6 +140,7 @@ function buildCardCopyMatchWhere(params: {
   rarity: string;
   condition: CardCondition;
   language: string;
+  variant: CardVariant;
   excludeCopyId?: number;
 }) {
   const base =
@@ -121,6 +149,7 @@ function buildCardCopyMatchWhere(params: {
           eq(cardCopies.blueprintId, params.blueprintId),
           eq(cardCopies.condition, params.condition),
           eq(cardCopies.language, params.language),
+          eq(cardCopies.variant, params.variant),
         )
       : and(
           isNull(cardCopies.blueprintId),
@@ -129,6 +158,7 @@ function buildCardCopyMatchWhere(params: {
           eq(cardCopies.rarity, params.rarity),
           eq(cardCopies.condition, params.condition),
           eq(cardCopies.language, params.language),
+          eq(cardCopies.variant, params.variant),
         );
 
   return params.excludeCopyId != null
@@ -168,9 +198,6 @@ export async function upsertCardCopy(
   options: UpsertCardCopyOptions = {},
 ) {
   const mediaStore = options.mediaStore ?? defaultCardMediaStore;
-  const condition = normalizeCondition(input.condition);
-  const language = normalizeLanguage(input.language);
-  const quantity = Math.max(1, Math.floor(input.quantity ?? 1));
 
   const blueprint =
     input.blueprintId != null
@@ -180,7 +207,14 @@ export async function upsertCardCopy(
     throw new Error(`Blueprint ${input.blueprintId} not found`);
   }
 
-  const gameId = blueprint?.gameId ?? DEFAULT_GAME_ID;
+  const gameId = blueprint?.gameId ?? input.gameId ?? DEFAULT_GAME_ID;
+  const gameConfig = getGameConfigById(gameId);
+  const condition = normalizeCondition(input.condition);
+  const language = normalizeLanguage(
+    input.language ?? gameConfig?.defaultLanguage,
+  );
+  const variant = normalizeVariantForGame(gameId, input.variant);
+  const quantity = Math.max(1, Math.floor(input.quantity ?? 1));
   const cardName = (blueprint?.nameEn ?? input.name ?? "").trim();
   const setNumber = (
     blueprint
@@ -200,7 +234,11 @@ export async function upsertCardCopy(
   ) => {
     await tx
       .insert(games)
-      .values({ id: gameId, name: DEFAULT_GAME_NAME, slug: "yugioh" })
+      .values({
+        id: gameId,
+        name: gameConfig?.name ?? DEFAULT_GAME_NAME,
+        slug: gameConfig?.slug ?? "yugioh",
+      })
       .onConflictDoNothing({ target: games.id });
 
     const card = await upsertCardRow(tx, gameId, cardName);
@@ -231,6 +269,7 @@ export async function upsertCardCopy(
           rarity,
           condition,
           language,
+          variant,
         }),
       )
       .limit(1);
@@ -263,6 +302,7 @@ export async function upsertCardCopy(
         rarity,
         condition,
         language,
+        variant,
         quantity,
         frontS3Key: scans.frontKey,
         backS3Key: scans.backKey,
@@ -295,6 +335,8 @@ export async function upsertCardCopy(
 export interface CardCopyQueryRow {
   cardId: number;
   gameId: number;
+  gameSlug: GameSlug;
+  gameName: string;
   cardName: string;
   cardCreatedAt: Date;
   copyId: number;
@@ -328,6 +370,8 @@ export function aggregateCardRows(
     {
       id: number;
       gameId: number;
+      gameSlug: GameSlug;
+      gameName: string;
       name: string;
       createdAt: Date;
       totalQuantity: number;
@@ -342,6 +386,8 @@ export function aggregateCardRows(
   >();
 
   for (const row of rows) {
+    if (filters.gameId != null && row.gameId !== filters.gameId) continue;
+
     if (row.rarity) allRarities.add(row.rarity);
     if (row.language) allLanguages.add(row.language);
     if (row.condition) allConditions.add(row.condition);
@@ -366,6 +412,8 @@ export function aggregateCardRows(
       group = {
         id: row.cardId,
         gameId: row.gameId,
+        gameSlug: row.gameSlug,
+        gameName: row.gameName,
         name: row.cardName,
         createdAt: row.cardCreatedAt,
         totalQuantity: 0,
@@ -409,6 +457,8 @@ export function aggregateCardRows(
     summaries.push({
       id: g.id,
       gameId: g.gameId,
+      gameSlug: g.gameSlug,
+      gameName: g.gameName,
       name: g.name,
       totalQuantity: g.totalQuantity,
       estimatedValueCents: g.hasAnyPrice ? g.estimatedValueCents : null,
@@ -423,7 +473,7 @@ export function aggregateCardRows(
   const sortBy = filters.sort ?? "name";
   summaries.sort((a, b) => {
     if (sortBy === "quantity") return b.totalQuantity - a.totalQuantity;
-    if (sortBy === "value") {
+    if (sortBy === "value" || sortBy === "price_desc") {
       return (b.estimatedValueCents ?? -1) - (a.estimatedValueCents ?? -1);
     }
     return a.name.localeCompare(b.name);
@@ -453,6 +503,8 @@ export async function listCards(filters: ListCardsFilters = {}) {
     .select({
       cardId: cards.id,
       gameId: cards.gameId,
+      gameSlug: games.slug,
+      gameName: games.name,
       cardName: cards.name,
       cardCreatedAt: cards.createdAt,
       copyId: cardCopies.id,
@@ -468,8 +520,10 @@ export async function listCards(filters: ListCardsFilters = {}) {
       localizedNames: ctBlueprints.localizedNames,
     })
     .from(cards)
+    .innerJoin(games, eq(games.id, cards.gameId))
     .innerJoin(cardCopies, eq(cardCopies.cardId, cards.id))
     .leftJoin(ctBlueprints, eq(ctBlueprints.id, cardCopies.blueprintId))
+    .where(filters.gameId != null ? eq(cards.gameId, filters.gameId) : undefined)
     .orderBy(asc(cards.name), asc(cardCopies.id));
 
   return aggregateCardRows(rows, filters);
@@ -478,13 +532,19 @@ export async function listCards(filters: ListCardsFilters = {}) {
 export async function getCardDetail(
   cardId: number,
 ): Promise<CardDetail | null> {
-  const [card] = await db
-    .select()
+  const [cardRow] = await db
+    .select({
+      card: cards,
+      gameSlug: games.slug,
+      gameName: games.name,
+    })
     .from(cards)
+    .innerJoin(games, eq(games.id, cards.gameId))
     .where(eq(cards.id, cardId))
     .limit(1);
 
-  if (!card) return null;
+  if (!cardRow) return null;
+  const { card, gameSlug, gameName } = cardRow;
 
   const rows = await db
     .select({
@@ -515,6 +575,7 @@ export async function getCardDetail(
       rarity: copy.rarity,
       condition: copy.condition,
       language: copy.language,
+      variant: copy.variant,
       quantity: copy.quantity,
       frontS3Key: copy.frontS3Key,
       backS3Key: copy.backS3Key,
@@ -532,6 +593,8 @@ export async function getCardDetail(
   return {
     id: card.id,
     gameId: card.gameId,
+    gameSlug,
+    gameName,
     name: card.name,
     totalQuantity,
     estimatedValueCents: hasAnyPrice ? estimatedValueCents : null,
@@ -543,13 +606,15 @@ export async function updateCardCopy(
   copyId: number,
   input: UpdateCardCopyInput,
 ) {
-  const [existing] = await db
-    .select()
+  const [existingRow] = await db
+    .select({ copy: cardCopies, gameId: cards.gameId })
     .from(cardCopies)
+    .innerJoin(cards, eq(cardCopies.cardId, cards.id))
     .where(eq(cardCopies.id, copyId))
     .limit(1);
 
-  if (!existing) return { status: "not_found" as const };
+  if (!existingRow) return { status: "not_found" as const };
+  const existing = existingRow.copy;
 
   const nextQuantity =
     input.quantity != null
@@ -564,6 +629,7 @@ export async function updateCardCopy(
       ? normalizeLanguage(input.language)
       : existing.language;
 
+  let nextGameId = existingRow.gameId;
   let nextCardId = existing.cardId;
   let nextBlueprintId = existing.blueprintId;
   let nextSetNumber = existing.setNumber;
@@ -580,6 +646,7 @@ export async function updateCardCopy(
       if (!bp) return { status: "blueprint_not_found" as const };
 
       const targetCard = await upsertCardRow(db, bp.gameId, bp.nameEn);
+      nextGameId = bp.gameId;
       nextCardId = targetCard.id;
       nextBlueprintId = bp.id;
       nextSetNumber = `${bp.expansionCode.toUpperCase()}-${bp.collectorNumber}`;
@@ -615,6 +682,12 @@ export async function updateCardCopy(
     }
   }
 
+  const nextVariant =
+    input.variant !== undefined
+      ? normalizeVariantForGame(nextGameId, input.variant)
+      : existing.variant;
+  if (nextVariant !== existing.variant) resetPrice = true;
+
   let nextCachedPriceCents = resetPrice ? null : existing.cachedPriceCents;
   let nextPriceUpdatedAt = resetPrice ? null : existing.priceUpdatedAt;
   if (input.cachedPriceCents !== undefined) {
@@ -637,6 +710,7 @@ export async function updateCardCopy(
         rarity: nextRarity,
         condition: nextCondition,
         language: nextLanguage,
+        variant: nextVariant,
       }),
     )
     .limit(1);
@@ -650,6 +724,7 @@ export async function updateCardCopy(
       quantity: nextQuantity,
       condition: nextCondition,
       language: nextLanguage,
+      variant: nextVariant,
       blueprintId: nextBlueprintId,
       setNumber: nextSetNumber,
       rarity: nextRarity,

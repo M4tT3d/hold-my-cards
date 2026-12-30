@@ -2,6 +2,7 @@
 import {
   IconBooks,
   IconCards,
+  IconHome,
   IconPlus,
   IconSearch,
   IconUpload,
@@ -23,6 +24,16 @@ import { DefaultCatchBoundary } from "~/components/DefaultCatchBoundary";
 import { NotFound } from "~/components/NotFound";
 import { CatalogSyncButton } from "~/components/CatalogSyncButton";
 import { ThemeToggle } from "~/components/ThemeToggle";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
+import { useActiveGame, type ActiveGame } from "~/hooks/use-active-game";
+import { CURATED_GAMES } from "~/lib/games";
 import appCss from "~/styles/app.css?url";
 
 const THEME_INIT_SCRIPT = `(function(){try{var m=localStorage.getItem('hmc-theme');if(m==='dark'||m==='light'){document.documentElement.dataset.mode=m;document.documentElement.classList.toggle('dark',m==='dark');document.documentElement.classList.toggle('light',m==='light');}}catch(e){}})();`;
@@ -75,8 +86,88 @@ function RootComponent() {
   );
 }
 
+function GameSelector({ className }: { className?: string }) {
+  const { activeGame, setActiveGame, activeGameConfig } = useActiveGame();
+  const navigate = useNavigate();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+
+  function handleChange(next: ActiveGame) {
+    setActiveGame(next);
+    const nextSearch = next === "all" ? {} : { game: next };
+
+    if (pathname.startsWith("/binders/") && pathname !== "/binders/") {
+      navigate({ to: "/binders", search: nextSearch });
+      return;
+    }
+    if (pathname.startsWith("/cards/") && pathname !== "/cards/") {
+      navigate({ to: "/cards", search: nextSearch });
+      return;
+    }
+    if (pathname === "/" && next !== "all") {
+      navigate({ to: "/binders", search: { game: next } });
+      return;
+    }
+    if (pathname === "/cards" || pathname === "/cards/") {
+      navigate({
+        to: "/cards",
+        search: (prev) => {
+          const rest = { ...prev };
+          delete rest.game;
+          return next === "all" ? rest : { ...rest, game: next };
+        },
+      });
+      return;
+    }
+    if (pathname === "/binders" || pathname === "/binders/") {
+      navigate({
+        to: "/binders",
+        search: nextSearch,
+      });
+      return;
+    }
+    if (pathname === "/import" || pathname === "/import/") {
+      navigate({
+        to: "/import",
+        search: ((prev: Record<string, unknown>) => {
+          const rest = { ...prev };
+          delete rest.game;
+          return next === "all" ? rest : { ...rest, game: next };
+        }) as never,
+      });
+    }
+  }
+
+  return (
+    <Select
+      value={activeGame}
+      onValueChange={(val) => {
+        if (val) handleChange(val as ActiveGame);
+      }}
+    >
+      <SelectTrigger
+        size="sm"
+        aria-label="Active game"
+        className={className ?? "w-[132px] sm:w-[155px] bg-card"}
+      >
+        <SelectValue>{activeGameConfig?.name ?? "All games"}</SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        <SelectGroup>
+          <SelectItem value="all">All games</SelectItem>
+          {CURATED_GAMES.map((g) => (
+            <SelectItem key={g.slug} value={g.slug}>
+              {g.name}
+            </SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  );
+}
+
 function GlobalSearch() {
   const navigate = useNavigate();
+  const { activeGame } = useActiveGame();
   const [query, setQuery] = React.useState("");
 
   function handleSubmit(e: React.FormEvent) {
@@ -84,14 +175,17 @@ function GlobalSearch() {
     const trimmed = query.trim();
     navigate({
       to: "/cards",
-      search: trimmed ? { q: trimmed } : {},
+      search: {
+        ...(trimmed ? { q: trimmed } : {}),
+        ...(activeGame !== "all" ? { game: activeGame } : {}),
+      },
     });
   }
 
   return (
     <form
       onSubmit={handleSubmit}
-      className="hidden lg:flex items-center relative w-64 xl:w-72"
+      className="hidden lg:flex items-center relative w-56 xl:w-64"
       role="search"
     >
       <IconSearch
@@ -112,6 +206,7 @@ function GlobalSearch() {
 
 function RootDocument({ children }: { children: React.ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const { activeGame } = useActiveGame();
   const isBinderEditor =
     pathname.startsWith("/binders/") && pathname !== "/binders/";
   const onBinders = pathname === "/binders" || pathname === "/binders/";
@@ -120,6 +215,11 @@ function RootDocument({ children }: { children: React.ReactNode }) {
     "py-1.5 text-sm text-muted-foreground no-underline border-b-2 border-transparent hover:text-foreground transition-[color,border-color] duration-[var(--dur-micro)] motion-reduce:transition-none whitespace-nowrap";
   const navLinkActive =
     "py-1.5 text-sm font-medium text-foreground no-underline border-b-2 border-[var(--color-accent)] whitespace-nowrap";
+
+  const mobileNavBase =
+    "flex flex-col items-center gap-0.5 rounded-full px-3 py-1 text-[11px] font-medium text-muted-foreground no-underline";
+  const mobileNavActive =
+    "flex flex-col items-center gap-0.5 rounded-full px-3 py-1 text-[11px] font-medium text-[var(--color-accent-ink)] bg-[var(--color-accent)] no-underline";
 
   return (
     <html lang="en" className="overflow-x-clip" suppressHydrationWarning>
@@ -130,18 +230,27 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       <body className="min-h-dvh flex flex-col overflow-x-clip">
         <header className="hidden sm:block sticky top-0 z-[var(--z-sticky-nav)] border-b border-border bg-background/95 backdrop-blur-sm">
           <div className="container flex h-14 items-center justify-between gap-3">
-            <div className="flex items-center gap-4 lg:gap-6 min-w-0">
+            <div className="flex items-center gap-3 lg:gap-5 min-w-0">
               <Link
-                to="/binders"
+                to="/"
                 className="font-heading text-base font-bold tracking-tight text-foreground no-underline whitespace-nowrap shrink-0 hover:text-[var(--color-accent)] transition-[color] duration-[var(--dur-micro)]"
               >
                 Hold My Cards
               </Link>
+              <GameSelector />
               <GlobalSearch />
               <nav
                 aria-label="Primary"
-                className="flex items-center gap-4 lg:gap-5"
+                className="flex items-center gap-3 lg:gap-4"
               >
+                <Link
+                  to="/"
+                  activeOptions={{ exact: true }}
+                  className={navLinkBase}
+                  activeProps={{ className: navLinkActive }}
+                >
+                  Overview
+                </Link>
                 <Link
                   to="/cards"
                   className={navLinkBase}
@@ -168,6 +277,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
             <div className="flex items-center gap-1.5 shrink-0">
               <Link
                 to="/cards"
+                search={activeGame !== "all" ? { game: activeGame } : {}}
                 className="inline-flex lg:hidden size-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-accent"
                 aria-label="Search cards"
                 title="Search cards"
@@ -180,6 +290,26 @@ function RootDocument({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
+        {!isBinderEditor && (
+          <header className="sm:hidden sticky top-0 z-[var(--z-sticky-nav)] border-b border-border bg-background/95 backdrop-blur-sm">
+            <div className="container flex h-12 items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Link
+                  to="/"
+                  className="font-heading text-sm font-bold tracking-tight text-foreground no-underline whitespace-nowrap shrink-0"
+                >
+                  Hold My Cards
+                </Link>
+                <GameSelector className="w-[118px] bg-card" />
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <CatalogSyncButton />
+                <ThemeToggle />
+              </div>
+            </div>
+          </header>
+        )}
+
         <div className={isBinderEditor ? "flex-1" : "flex-1 pb-24 sm:pb-0"}>
           {children}
         </div>
@@ -191,42 +321,34 @@ function RootDocument({ children }: { children: React.ReactNode }) {
               className="pointer-events-auto flex items-center gap-1 rounded-full border border-border bg-background/95 backdrop-blur-md px-2 py-1.5 shadow-[var(--shadow-float)]"
             >
               <Link
+                to="/"
+                activeOptions={{ exact: true }}
+                className={mobileNavBase}
+                activeProps={{ className: mobileNavActive }}
+              >
+                <IconHome className="size-4" />
+                <span>Home</span>
+              </Link>
+              <Link
                 to="/cards"
-                className="flex flex-col items-center gap-0.5 rounded-full px-3 py-1 text-[11px] font-medium text-muted-foreground no-underline"
-                activeProps={{
-                  className:
-                    "flex flex-col items-center gap-0.5 rounded-full px-3 py-1 text-[11px] font-medium text-[var(--color-accent-ink)] bg-[var(--color-accent)] no-underline",
-                }}
+                className={mobileNavBase}
+                activeProps={{ className: mobileNavActive }}
               >
                 <IconCards className="size-4" />
                 <span>Cards</span>
               </Link>
               <Link
                 to="/binders"
-                className="flex flex-col items-center gap-0.5 rounded-full px-3 py-1 text-[11px] font-medium text-muted-foreground no-underline"
-                activeProps={{
-                  className:
-                    "flex flex-col items-center gap-0.5 rounded-full px-3 py-1 text-[11px] font-medium text-[var(--color-accent-ink)] bg-[var(--color-accent)] no-underline",
-                }}
+                className={mobileNavBase}
+                activeProps={{ className: mobileNavActive }}
               >
                 <IconBooks className="size-4" />
                 <span>Binders</span>
               </Link>
               <Link
-                to="/cards"
-                search={{ focus: "search" }}
-                className="flex flex-col items-center gap-0.5 rounded-full px-3 py-1 text-[11px] font-medium text-muted-foreground no-underline"
-              >
-                <IconSearch className="size-4" />
-                <span>Search</span>
-              </Link>
-              <Link
                 to="/import"
-                className="flex flex-col items-center gap-0.5 rounded-full px-3 py-1 text-[11px] font-medium text-muted-foreground no-underline"
-                activeProps={{
-                  className:
-                    "flex flex-col items-center gap-0.5 rounded-full px-3 py-1 text-[11px] font-medium text-[var(--color-accent-ink)] bg-[var(--color-accent)] no-underline",
-                }}
+                className={mobileNavBase}
+                activeProps={{ className: mobileNavActive }}
               >
                 <IconUpload className="size-4" />
                 <span>Import</span>

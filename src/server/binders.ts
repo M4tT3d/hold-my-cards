@@ -1,4 +1,4 @@
-import { asc, desc, eq, ilike, inArray, or } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, or } from "drizzle-orm";
 import { db } from "~/db";
 import {
   binderPages,
@@ -14,7 +14,8 @@ import {
   computeBinderStats,
   placeSlotsInFirstFree,
 } from "~/lib/binder-layout";
-import { DEFAULT_GAME_NAME } from "~/lib/card-constants";
+import { DEFAULT_GAME_ID, DEFAULT_GAME_NAME } from "~/lib/card-constants";
+import { getGameConfigById, type GameSlug } from "~/lib/games";
 import { imageProxyUrl } from "~/server/card-media";
 
 function imageUrlForCopy(
@@ -38,6 +39,9 @@ async function resolveDefaultGameId(): Promise<number> {
 
 export type BinderSummary = {
   id: string;
+  gameId: number;
+  gameSlug: GameSlug;
+  gameName: string;
   name: string;
   description: string | null;
   color: string;
@@ -76,6 +80,9 @@ export type BinderPageView = {
 
 export type BinderDetail = {
   id: string;
+  gameId: number;
+  gameSlug: GameSlug;
+  gameName: string;
   name: string;
   description: string | null;
   color: string;
@@ -101,14 +108,24 @@ export type OwnedCopyOption = {
   imageUrl: string | null;
 };
 
-export async function listBinders(): Promise<BinderSummary[]> {
+export async function listBinders(filters?: {
+  gameId?: number;
+}): Promise<BinderSummary[]> {
   const binderRows = await db
-    .select()
+    .select({
+      binder: binders,
+      gameSlug: games.slug,
+      gameName: games.name,
+    })
     .from(binders)
+    .innerJoin(games, eq(games.id, binders.gameId))
+    .where(
+      filters?.gameId != null ? eq(binders.gameId, filters.gameId) : undefined,
+    )
     .orderBy(desc(binders.updatedAt));
   if (binderRows.length === 0) return [];
 
-  const binderIds = binderRows.map((b) => b.id);
+  const binderIds = binderRows.map((r) => r.binder.id);
   const pageRows = await db
     .select()
     .from(binderPages)
@@ -160,10 +177,13 @@ export async function listBinders(): Promise<BinderSummary[]> {
     }
   }
 
-  return binderRows.map((b) => {
+  return binderRows.map(({ binder: b, gameSlug, gameName }) => {
     const st = computeBinderStats(slotsByBinder.get(b.id) ?? []);
     return {
       id: b.id,
+      gameId: b.gameId,
+      gameSlug,
+      gameName,
       name: b.name,
       description: b.description,
       color: b.color,
@@ -183,12 +203,18 @@ export async function listBinders(): Promise<BinderSummary[]> {
 export async function getBinderDetail(
   binderId: string,
 ): Promise<BinderDetail | null> {
-  const [binder] = await db
-    .select()
+  const [binderRow] = await db
+    .select({
+      binder: binders,
+      gameSlug: games.slug,
+      gameName: games.name,
+    })
     .from(binders)
+    .innerJoin(games, eq(games.id, binders.gameId))
     .where(eq(binders.id, binderId))
     .limit(1);
-  if (!binder) return null;
+  if (!binderRow) return null;
+  const { binder, gameSlug, gameName } = binderRow;
 
   const pageRows = await db
     .select()
@@ -252,6 +278,9 @@ export async function getBinderDetail(
 
   return {
     id: binder.id,
+    gameId: binder.gameId,
+    gameSlug,
+    gameName,
     name: binder.name,
     description: binder.description,
     color: binder.color,
@@ -270,6 +299,7 @@ export async function getBinderDetail(
 }
 
 export async function createBinder(input: {
+  gameId?: number;
   name: string;
   description?: string | null;
   color?: string;
@@ -277,12 +307,24 @@ export async function createBinder(input: {
   gridRows?: number;
   cardCopyIds?: number[];
 }): Promise<{ id: string }> {
-  const gameId = await resolveDefaultGameId();
+  const gameId = input.gameId ?? (await resolveDefaultGameId().catch(() => DEFAULT_GAME_ID));
+  const gameConfig = getGameConfigById(gameId);
   const cols = input.gridCols ?? 3;
   const rows = input.gridRows ?? 3;
   const perPage = cols * rows;
 
   return db.transaction(async (tx) => {
+    if (gameConfig) {
+      await tx
+        .insert(games)
+        .values({
+          id: gameId,
+          name: gameConfig.name,
+          slug: gameConfig.slug,
+        })
+        .onConflictDoNothing({ target: games.id });
+    }
+
     const [created] = await tx
       .insert(binders)
       .values({
@@ -367,13 +409,12 @@ export async function duplicateBinder(
 ): Promise<{ id: string }> {
   const detail = await getBinderDetail(binderId);
   if (!detail) throw new Error("Binder not found");
-  const gameId = await resolveDefaultGameId();
 
   return db.transaction(async (tx) => {
     const [created] = await tx
       .insert(binders)
       .values({
-        gameId,
+        gameId: detail.gameId,
         name: `${detail.name} (Copy)`,
         description: detail.description,
         color: detail.color,
@@ -526,9 +567,22 @@ export async function addCardCopiesToBinder(
 
 export async function listOwnedCardCopies(
   q?: string,
+  gameId?: number,
 ): Promise<OwnedCopyOption[]> {
   const trimmed = q?.trim();
-  const baseQuery = db
+  const searchCond = trimmed
+    ? or(
+        ilike(cards.name, `%${trimmed}%`),
+        ilike(cardCopies.setNumber, `%${trimmed}%`),
+      )
+    : undefined;
+  const gameCond = gameId != null ? eq(cards.gameId, gameId) : undefined;
+  const whereCond =
+    searchCond && gameCond
+      ? and(gameCond, searchCond)
+      : (gameCond ?? searchCond);
+
+  const rows = await db
     .select({
       copyId: cardCopies.id,
       cardId: cardCopies.cardId,
@@ -545,19 +599,10 @@ export async function listOwnedCardCopies(
     })
     .from(cardCopies)
     .innerJoin(cards, eq(cardCopies.cardId, cards.id))
-    .leftJoin(ctBlueprints, eq(cardCopies.blueprintId, ctBlueprints.id));
-
-  const rows = trimmed
-    ? await baseQuery
-        .where(
-          or(
-            ilike(cards.name, `%${trimmed}%`),
-            ilike(cardCopies.setNumber, `%${trimmed}%`),
-          ),
-        )
-        .orderBy(asc(cards.name))
-        .limit(100)
-    : await baseQuery.orderBy(asc(cards.name)).limit(100);
+    .leftJoin(ctBlueprints, eq(cardCopies.blueprintId, ctBlueprints.id))
+    .where(whereCond)
+    .orderBy(asc(cards.name))
+    .limit(100);
 
   return rows.map((r) => ({
     copyId: r.copyId,

@@ -16,8 +16,9 @@ import {
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Alert, AlertDescription } from "~/components/ui/alert";
+import { Badge } from "~/components/ui/badge";
 import { Button, buttonVariants } from "~/components/ui/button";
 import { Card, CardContent } from "~/components/ui/card";
 import {
@@ -60,12 +61,23 @@ import {
   BINDER_GRID_PRESETS,
   parseBinderGrid,
 } from "~/lib/binder-layout";
+import { useActiveGame } from "~/hooks/use-active-game";
 import { formatPriceCents } from "~/lib/card-constants";
+import {
+  CURATED_GAMES,
+  getGameConfigById,
+  isGameSlug,
+  type GameConfig,
+  type GameSlug,
+} from "~/lib/games";
 import type { BinderSummary } from "~/server/binders";
 
 type SortKey = "updated" | "created" | "name" | "cards" | "value";
 
 export const Route = createFileRoute("/binders/")({
+  validateSearch: (search: Record<string, unknown>): { game?: GameSlug } => ({
+    ...(isGameSlug(search.game) ? { game: search.game } : {}),
+  }),
   component: BindersPage,
 });
 
@@ -81,6 +93,8 @@ function formatDateShort(iso: string): string {
 function BindersPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const { activeGame, activeGameConfig } = useActiveGame();
+  const activeGameId = activeGameConfig?.ctGameId;
 
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<SortKey>("updated");
@@ -93,8 +107,11 @@ function BindersPage() {
   );
 
   const bindersQuery = useQuery({
-    queryKey: ["binders"],
-    queryFn: () => getBindersFn(),
+    queryKey: ["binders", activeGameId ?? "all"],
+    queryFn: () =>
+      getBindersFn({
+        data: activeGameId != null ? { gameId: activeGameId } : undefined,
+      }),
   });
 
   const duplicateMutation = useMutation({
@@ -371,10 +388,18 @@ function BindersPage() {
                     params={{ binderId: binder.id }}
                     className="no-underline min-w-0"
                   >
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <h3 className="truncate text-base font-semibold text-foreground">
                         {binder.name}
                       </h3>
+                      {activeGame === "all" && (
+                        <Badge
+                          variant="secondary"
+                          className="text-[10px] px-1.5 py-0 shrink-0"
+                        >
+                          {binder.gameName}
+                        </Badge>
+                      )}
                       {binder.isLocked && (
                         <IconLock className="size-3.5 text-muted-foreground shrink-0" />
                       )}
@@ -451,6 +476,7 @@ function BindersPage() {
       {allBinders.length > 0 && viewMode === "list" && (
         <BindersDataTable
           binders={filtered}
+          showGameBadge={activeGame === "all"}
           onEdit={(b) => setEditingBinder(b)}
           onDuplicate={(id) => duplicateMutation.mutate(id)}
           onDelete={handleDelete}
@@ -460,6 +486,7 @@ function BindersPage() {
       <CreateBinderDialog
         open={createOpen}
         onOpenChange={setCreateOpen}
+        activeGameConfig={activeGameConfig}
         onCreated={(id) => {
           setCreateOpen(false);
           queryClient.invalidateQueries({ queryKey: ["binders"] });
@@ -488,11 +515,13 @@ const binderColumnHelper = createColumnHelper<
 
 function BindersDataTable({
   binders,
+  showGameBadge,
   onEdit,
   onDuplicate,
   onDelete,
 }: {
   binders: BinderSummary[];
+  showGameBadge: boolean;
   onEdit: (b: BinderSummary) => void;
   onDuplicate: (id: string) => void;
   onDelete: (b: BinderSummary) => void;
@@ -522,6 +551,18 @@ function BindersDataTable({
             );
           },
         }),
+        ...(showGameBadge
+          ? [
+              binderColumnHelper.accessor("gameName", {
+                header: "Game",
+                cell: ({ row }) => (
+                  <Badge variant="secondary" className="text-[11px]">
+                    {row.original.gameName}
+                  </Badge>
+                ),
+              }),
+            ]
+          : []),
         binderColumnHelper.accessor("cardCount", {
           header: "Cards",
           meta: { align: "right" },
@@ -585,7 +626,7 @@ function BindersDataTable({
           },
         }),
       ]),
-    [onEdit, onDuplicate, onDelete],
+    [showGameBadge, onEdit, onDuplicate, onDelete],
   );
 
   return (
@@ -600,13 +641,18 @@ function BindersDataTable({
 function CreateBinderDialog({
   open,
   onOpenChange,
+  activeGameConfig,
   onCreated,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  activeGameConfig?: GameConfig;
   onCreated: (binderId: string) => void;
 }) {
   const [mode, setMode] = useState<"blank" | "existing">("blank");
+  const [selectedGameId, setSelectedGameId] = useState<number | undefined>(
+    activeGameConfig?.ctGameId,
+  );
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [color, setColor] = useState<string>(BINDER_COLORS[0]);
@@ -614,10 +660,22 @@ function CreateBinderDialog({
   const [cardQuery, setCardQuery] = useState("");
   const [selectedCopyIds, setSelectedCopyIds] = useState<number[]>([]);
 
+  useEffect(() => {
+    setSelectedGameId(activeGameConfig?.ctGameId);
+    setSelectedCopyIds([]);
+  }, [activeGameConfig?.ctGameId, open]);
+
+  const effectiveGameId = activeGameConfig?.ctGameId ?? selectedGameId;
+  const effectiveGameConfig =
+    effectiveGameId != null ? getGameConfigById(effectiveGameId) : undefined;
+
   const copiesQuery = useQuery({
-    queryKey: ["owned-copies", cardQuery],
-    queryFn: () => listOwnedCardCopiesFn({ data: { q: cardQuery } }),
-    enabled: open && mode === "existing",
+    queryKey: ["owned-copies", effectiveGameId ?? "all", cardQuery],
+    queryFn: () =>
+      listOwnedCardCopiesFn({
+        data: { q: cardQuery, gameId: effectiveGameId },
+      }),
+    enabled: open && mode === "existing" && effectiveGameId != null,
   });
 
   const createMutation = useMutation({
@@ -625,6 +683,7 @@ function CreateBinderDialog({
       const { cols, rows } = parseBinderGrid(grid);
       return createBinderFn({
         data: {
+          gameId: effectiveGameId,
           name: name.trim(),
           description: description.trim() || null,
           color,
@@ -697,6 +756,44 @@ function CreateBinderDialog({
                 Pick owned cards to include
               </div>
             </button>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="binder-game">Game</Label>
+            {activeGameConfig ? (
+              <Input
+                id="binder-game"
+                readOnly
+                value={activeGameConfig.name}
+                className="bg-muted/40"
+              />
+            ) : (
+              <Select
+                value={
+                  selectedGameId != null ? String(selectedGameId) : undefined
+                }
+                onValueChange={(v) => {
+                  if (!v) return;
+                  setSelectedGameId(Number(v));
+                  setSelectedCopyIds([]);
+                }}
+              >
+                <SelectTrigger id="binder-game" className="w-full">
+                  <SelectValue placeholder="Select game…">
+                    {effectiveGameConfig?.name ?? "Select game…"}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {CURATED_GAMES.map((g) => (
+                      <SelectItem key={g.ctGameId} value={String(g.ctGameId)}>
+                        {g.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            )}
           </div>
 
           <div className="flex flex-col gap-1.5">
@@ -830,7 +927,11 @@ function CreateBinderDialog({
             </Button>
             <Button
               type="submit"
-              disabled={!name.trim() || createMutation.isPending}
+              disabled={
+                !name.trim() ||
+                effectiveGameId == null ||
+                createMutation.isPending
+              }
             >
               {createMutation.isPending
                 ? "Creating…"

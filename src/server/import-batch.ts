@@ -9,13 +9,26 @@ import {
   type ImportBatchStatus,
   type StagedCardAiStatus,
 } from "~/db/schema";
-import { normalizeCondition, normalizeLanguage } from "~/lib/card-constants";
+import {
+  DEFAULT_GAME_ID,
+  normalizeCondition,
+  normalizeLanguage,
+} from "~/lib/card-constants";
+import {
+  CARD_VARIANTS,
+  DEFAULT_CARD_VARIANT,
+  getGameConfigById,
+  isVariantAllowedForGame,
+  type CardVariant,
+  type GameSlug,
+} from "~/lib/games";
 import {
   computeSlotRects,
   mapBackSlotIndex,
   type GridCalibration,
 } from "~/lib/import-sheet-grid";
 import {
+  countBlueprintsForGame,
   findBlueprintById,
   matchBlueprintsForCard,
   type BlueprintSearchResult,
@@ -27,10 +40,13 @@ import {
   type CardMediaStore,
 } from "~/server/card-media";
 import { upsertCardCopy } from "~/server/collection";
+import { getGameAdapter, getGameAdapterById } from "~/server/game-adapters";
 import {
   defaultVlmCardExtractor,
   type VlmCardExtractor,
 } from "~/server/vlm-extractor";
+
+export { countBlueprintsForGame };
 
 export type CropMode = "manual" | "vlm";
 
@@ -44,6 +60,9 @@ export interface IngestImportSheetResult {
 
 export interface OpenImportBatchSummary {
   id: string;
+  gameId: number;
+  gameSlug: GameSlug | null;
+  gameName: string | null;
   status: ImportBatchStatus;
   totalExpected: number;
   processedCount: number;
@@ -60,6 +79,7 @@ export interface StagedCardStub {
 export interface StagedCardDetail {
   id: string;
   batchId: string;
+  gameId: number;
   sourceFilename: string;
   slotIndex: number;
   frontUrl: string | null;
@@ -68,6 +88,7 @@ export interface StagedCardDetail {
   detectedSetNumber: string | null;
   detectedRarity: string | null;
   detectedLanguage: string | null;
+  variant: CardVariant;
   condition: string;
   quantity: number;
   matchedBlueprintId: number | null;
@@ -91,6 +112,7 @@ export interface UpdateStagedCardInput {
   detectedSetNumber?: string | null;
   detectedRarity?: string | null;
   detectedLanguage?: string | null;
+  variant?: CardVariant;
   condition?: string;
   quantity?: number;
   matchedBlueprintId?: number | null;
@@ -133,10 +155,27 @@ async function isSlotBlank(cropBuffer: Buffer): Promise<boolean> {
   );
 }
 
+function toBatchSummary(
+  b: typeof importBatches.$inferSelect,
+): OpenImportBatchSummary {
+  const gameConfig = getGameConfigById(b.gameId);
+  return {
+    id: b.id,
+    gameId: b.gameId,
+    gameSlug: gameConfig?.slug ?? null,
+    gameName: gameConfig?.name ?? null,
+    status: b.status,
+    totalExpected: b.totalExpected,
+    processedCount: b.processedCount,
+    createdAt: b.createdAt.toISOString(),
+  };
+}
+
 async function prepareRotatedSheet(
   buffer: Buffer,
   calibration: GridCalibration,
   cropMode: CropMode,
+  cardAspectRatio: number,
 ) {
   const rotated = await sharp(buffer)
     .rotate()
@@ -149,6 +188,7 @@ async function prepareRotatedSheet(
           rotated.info.width,
           rotated.info.height,
           calibration.padding,
+          cardAspectRatio,
         )
       : null;
 
@@ -204,6 +244,7 @@ async function processSingleStagedCard(
     id: string;
     batchId: string;
     frontS3Key: string;
+    gameId: number;
   },
   mediaStore: CardMediaStore,
   vlmExtractor: VlmCardExtractor,
@@ -214,13 +255,16 @@ async function processSingleStagedCard(
       throw new Error(`Missing media object for ${card.frontS3Key}`);
     }
 
-    const extracted = await vlmExtractor.extract(frontBuffer);
+    const adapter = getGameAdapterById(card.gameId) ?? getGameAdapter("yugioh");
+    const extracted = await vlmExtractor.extract(frontBuffer, adapter);
     const match = extracted.is_empty_or_unreadable
       ? { matchedBlueprintId: null }
       : await matchBlueprintsForCard({
           setNumber: extracted.set_number,
+          setCode: extracted.set_code,
           name: extracted.name,
           rarity: extracted.rarity,
+          gameId: card.gameId,
         });
 
     await db
@@ -245,10 +289,14 @@ async function processSingleStagedCard(
   await syncBatchProgress(card.batchId);
 }
 
-export async function createImportBatch() {
+export async function createImportBatch(gameId: number = DEFAULT_GAME_ID) {
+  if (!getGameConfigById(gameId)) {
+    throw new Error(`Unsupported gameId: ${gameId}`);
+  }
   const [batch] = await db
     .insert(importBatches)
     .values({
+      gameId,
       status: "processing",
       totalExpected: 0,
       processedCount: 0,
@@ -270,7 +318,7 @@ export async function ingestImportSheet(
 ): Promise<IngestImportSheetResult> {
   const cropMode = params.cropMode ?? "manual";
   const [batch] = await db
-    .select({ id: importBatches.id })
+    .select({ id: importBatches.id, gameId: importBatches.gameId })
     .from(importBatches)
     .where(eq(importBatches.id, params.batchId))
     .limit(1);
@@ -279,13 +327,20 @@ export async function ingestImportSheet(
     throw new Error(`ImportBatch ${params.batchId} not found`);
   }
 
+  const adapter = getGameAdapterById(batch.gameId) ?? getGameAdapter("yugioh");
   const frontSheet = await prepareRotatedSheet(
     params.frontBuffer,
     params.calibration,
     cropMode,
+    adapter.cardAspectRatio,
   );
   const backSheet = params.backBuffer
-    ? await prepareRotatedSheet(params.backBuffer, params.calibration, cropMode)
+    ? await prepareRotatedSheet(
+        params.backBuffer,
+        params.calibration,
+        cropMode,
+        adapter.cardAspectRatio,
+      )
     : null;
 
   const mediaTx = mediaStore.begin();
@@ -386,6 +441,13 @@ export function enqueueBatchVlmProcessing(
 
   void runQueued(async () => {
     try {
+      const [batch] = await db
+        .select({ gameId: importBatches.gameId })
+        .from(importBatches)
+        .where(eq(importBatches.id, batchId))
+        .limit(1);
+      const gameId = batch?.gameId ?? DEFAULT_GAME_ID;
+
       const pending = await db
         .select({
           id: stagedCards.id,
@@ -402,7 +464,11 @@ export function enqueueBatchVlmProcessing(
         .orderBy(asc(stagedCards.sourceFilename), asc(stagedCards.slotIndex));
 
       for (const card of pending) {
-        await processSingleStagedCard(card, mediaStore, vlmExtractor);
+        await processSingleStagedCard(
+          { ...card, gameId },
+          mediaStore,
+          vlmExtractor,
+        );
       }
 
       await syncBatchProgress(batchId);
@@ -423,8 +489,10 @@ export async function retryStagedCardVlm(
       id: stagedCards.id,
       batchId: stagedCards.batchId,
       frontS3Key: stagedCards.frontS3Key,
+      gameId: importBatches.gameId,
     })
     .from(stagedCards)
+    .innerJoin(importBatches, eq(importBatches.id, stagedCards.batchId))
     .where(eq(stagedCards.id, stagedCardId))
     .limit(1);
 
@@ -445,19 +513,19 @@ export async function retryStagedCardVlm(
   );
 }
 
-export async function listOpenImportBatches(): Promise<
-  OpenImportBatchSummary[]
-> {
+export async function listOpenImportBatches(
+  gameId?: number,
+): Promise<OpenImportBatchSummary[]> {
+  const statusCond = inArray(importBatches.status, ["processing", "review"]);
   const rows = await db
     .select()
     .from(importBatches)
-    .where(inArray(importBatches.status, ["processing", "review"]))
+    .where(
+      gameId != null ? and(statusCond, eq(importBatches.gameId, gameId)) : statusCond,
+    )
     .orderBy(desc(importBatches.createdAt));
 
-  return rows.map((b) => ({
-    ...b,
-    createdAt: b.createdAt.toISOString(),
-  }));
+  return rows.map(toBatchSummary);
 }
 
 export async function getImportBatchDetail(
@@ -501,10 +569,7 @@ export async function getImportBatchDetail(
     .offset(offset);
 
   return {
-    batch: {
-      ...batch,
-      createdAt: batch.createdAt.toISOString(),
-    },
+    batch: toBatchSummary(batch),
     page: safePage,
     pageSize,
     totalCount,
@@ -520,6 +585,7 @@ export async function getStagedCardDetail(
   const [row] = await db
     .select({
       staged: stagedCards,
+      gameId: importBatches.gameId,
       blueprint: {
         id: ctBlueprints.id,
         gameId: ctBlueprints.gameId,
@@ -533,6 +599,7 @@ export async function getStagedCardDetail(
       },
     })
     .from(stagedCards)
+    .innerJoin(importBatches, eq(importBatches.id, stagedCards.batchId))
     .leftJoin(
       ctBlueprints,
       eq(ctBlueprints.id, stagedCards.matchedBlueprintId),
@@ -541,7 +608,7 @@ export async function getStagedCardDetail(
     .limit(1);
 
   if (!row) return null;
-  const { staged, blueprint } = row;
+  const { staged, gameId, blueprint } = row;
 
   let candidates: BlueprintSearchResult[] = [];
   if (
@@ -552,6 +619,7 @@ export async function getStagedCardDetail(
       setNumber: staged.detectedSetNumber,
       name: staged.detectedName,
       rarity: staged.detectedRarity,
+      gameId,
     });
     candidates = match.candidates;
   }
@@ -559,6 +627,7 @@ export async function getStagedCardDetail(
   return {
     id: staged.id,
     batchId: staged.batchId,
+    gameId,
     sourceFilename: staged.sourceFilename,
     slotIndex: staged.slotIndex,
     frontUrl: imageProxyUrl(staged.frontS3Key),
@@ -567,6 +636,7 @@ export async function getStagedCardDetail(
     detectedSetNumber: staged.detectedSetNumber,
     detectedRarity: staged.detectedRarity,
     detectedLanguage: staged.detectedLanguage,
+    variant: staged.variant ?? DEFAULT_CARD_VARIANT,
     condition: staged.condition,
     quantity: staged.quantity,
     matchedBlueprintId: staged.matchedBlueprintId,
@@ -580,14 +650,33 @@ export async function updateStagedCard(
   stagedCardId: string,
   input: UpdateStagedCardInput,
 ) {
-  const [existing] = await db
-    .select()
+  const [existingRow] = await db
+    .select({
+      staged: stagedCards,
+      gameId: importBatches.gameId,
+    })
     .from(stagedCards)
+    .innerJoin(importBatches, eq(importBatches.id, stagedCards.batchId))
     .where(eq(stagedCards.id, stagedCardId))
     .limit(1);
 
-  if (!existing) {
+  if (!existingRow) {
     throw new Error("StagedCard not found");
+  }
+  const { staged: existing, gameId } = existingRow;
+
+  let nextVariant: CardVariant = existing.variant ?? DEFAULT_CARD_VARIANT;
+  if (input.variant !== undefined) {
+    if (!(CARD_VARIANTS as readonly string[]).includes(input.variant)) {
+      throw new Error(`Invalid card variant: ${String(input.variant)}`);
+    }
+    const gameConfig = getGameConfigById(gameId);
+    if (gameConfig && !isVariantAllowedForGame(gameConfig.slug, input.variant)) {
+      throw new Error(
+        `Variant ${input.variant} is not supported for ${gameConfig.name}`,
+      );
+    }
+    nextVariant = input.variant;
   }
 
   let matchedBlueprintId = existing.matchedBlueprintId;
@@ -597,6 +686,9 @@ export async function updateStagedCard(
     } else {
       const bp = await findBlueprintById(input.matchedBlueprintId);
       if (!bp) throw new Error("Blueprint not found");
+      if (bp.gameId !== gameId) {
+        throw new Error("Blueprint belongs to a different game");
+      }
       matchedBlueprintId = bp.id;
     }
   }
@@ -620,6 +712,7 @@ export async function updateStagedCard(
         input.detectedLanguage !== undefined
           ? normalizeLanguage(input.detectedLanguage)
           : existing.detectedLanguage,
+      variant: nextVariant,
       condition:
         input.condition !== undefined
           ? normalizeCondition(input.condition)
@@ -737,12 +830,14 @@ export async function commitImportBatch(
 
         const { blueprint, language } = await upsertCardCopy(
           {
+            gameId: batch.gameId,
             blueprintId: staged.matchedBlueprintId,
             name: staged.detectedName ?? undefined,
             setNumber: staged.detectedSetNumber ?? undefined,
             rarity: staged.detectedRarity ?? undefined,
             condition: staged.condition,
             language: staged.detectedLanguage ?? undefined,
+            variant: staged.variant ?? DEFAULT_CARD_VARIANT,
             quantity: staged.quantity,
             frontStagingKey: staged.frontS3Key,
             backStagingKey: staged.backS3Key,

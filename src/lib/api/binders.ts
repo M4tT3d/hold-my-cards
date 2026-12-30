@@ -19,9 +19,11 @@ const slotInputSchema = z.object({
   isMissing: z.boolean(),
 });
 
-export const getBindersFn = createServerFn({ method: "GET" }).handler(
-  async () => listBinders(),
-);
+export const getBindersFn = createServerFn({ method: "GET" })
+  .validator(
+    z.object({ gameId: z.number().int().positive().optional() }).optional(),
+  )
+  .handler(async ({ data }) => listBinders({ gameId: data?.gameId }));
 
 export const getBinderDetailFn = createServerFn({ method: "GET" })
   .validator(z.object({ binderId: z.string().uuid() }))
@@ -30,6 +32,7 @@ export const getBinderDetailFn = createServerFn({ method: "GET" })
 export const createBinderFn = createServerFn({ method: "POST" })
   .validator(
     z.object({
+      gameId: z.number().int().positive().optional(),
       name: z.string().min(1).max(120),
       description: z.string().max(400).nullable().optional(),
       color: z.string().min(4).max(32).optional(),
@@ -95,5 +98,12 @@ export const addCardCopiesToBinderFn = createServerFn({ method: "POST" })
   );
 
 export const listOwnedCardCopiesFn = createServerFn({ method: "GET" })
-  .validator(z.object({ q: z.string().optional() }).optional())
-  .handler(async ({ data }) => listOwnedCardCopies(data?.q));
+  .validator(
+    z
+      .object({
+        q: z.string().optional(),
+        gameId: z.number().int().positive().optional(),
+      })
+      .optional(),
+  )
+  .handler(async ({ data }) => listOwnedCardCopies(data?.q, data?.gameId));

@@ -1,7 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { expectFormData, readOptionalFileBuffer } from "~/lib/api/form-data";
-import { searchBlueprints } from "~/server/blueprints";
+import { CARD_VARIANTS, type CardVariant } from "~/lib/games";
+import { listRaritiesForGame, searchBlueprints } from "~/server/blueprints";
 import {
   deleteCardCopy,
   getCardDetail,
@@ -14,10 +15,11 @@ import { refreshAllStalePrices, refreshCardPrices } from "~/server/pricing";
 
 const ListCardsFilterParams = z.object({
   q: z.string().optional(),
+  gameId: z.number().int().positive().optional(),
   rarity: z.string().optional(),
   language: z.string().optional(),
   condition: z.string().optional(),
-  sort: z.enum(["name", "quantity", "value"]).optional(),
+  sort: z.enum(["name", "quantity", "value", "price_desc"]).optional(),
 });
 
 function getOptionalString(
@@ -49,6 +51,21 @@ export const addCard = createServerFn({ method: "POST" })
       throw new Error("Invalid blueprintId");
     }
 
+    const gameIdRaw = formData.get("gameId");
+    const gameId =
+      typeof gameIdRaw === "string" && gameIdRaw.trim() !== ""
+        ? Number(gameIdRaw)
+        : undefined;
+    if (gameId !== undefined && (!Number.isInteger(gameId) || gameId <= 0)) {
+      throw new Error("Invalid gameId");
+    }
+
+    const variantRaw = getOptionalString(formData, "variant");
+    const variant =
+      variantRaw && (CARD_VARIANTS as readonly string[]).includes(variantRaw)
+        ? (variantRaw as CardVariant)
+        : undefined;
+
     const quantityRaw = Number(formData.get("quantity") ?? "1");
     const [frontBuffer, backBuffer] = await Promise.all([
       readOptionalFileBuffer(formData.get("front")),
@@ -56,12 +73,14 @@ export const addCard = createServerFn({ method: "POST" })
     ]);
 
     return upsertCardCopy({
+      gameId,
       blueprintId,
       name: getOptionalString(formData, "name"),
       setNumber: getOptionalString(formData, "setNumber"),
       rarity: getOptionalString(formData, "rarity"),
       condition: getOptionalString(formData, "condition"),
       language: getOptionalString(formData, "language"),
+      variant,
       quantity: Number.isFinite(quantityRaw) ? quantityRaw : 1,
       frontBuffer,
       backBuffer,
@@ -78,6 +97,7 @@ export const updateCardCopyFn = createServerFn({ method: "POST" })
       quantity: z.number().int().positive().optional(),
       condition: z.string().optional(),
       language: z.string().optional(),
+      variant: z.enum(CARD_VARIANTS).optional(),
       blueprintId: z.number().int().positive().nullable().optional(),
       cachedPriceCents: z.number().int().min(0).nullable().optional(),
     }),
@@ -90,7 +110,7 @@ export const updateCardCopyFn = createServerFn({ method: "POST" })
     }
     if (res.status === "conflict") {
       throw new Error(
-        "A CardCopy with that Blueprint, condition, and language already exists",
+        "A CardCopy with that Blueprint, condition, language, and variant already exists",
       );
     }
     return res.copy;
@@ -127,9 +147,16 @@ export const searchBlueprintsFn = createServerFn({ method: "GET" })
     z.object({
       q: z.string(),
       limit: z.number().int().min(1).max(50).optional(),
+      gameId: z.number().int().positive().optional(),
     }),
   )
-  .handler(async ({ data }) => searchBlueprints(data.q, data.limit ?? 15));
+  .handler(async ({ data }) =>
+    searchBlueprints(data.q, data.limit ?? 15, data.gameId),
+  );
+
+export const getRaritiesForGameFn = createServerFn({ method: "GET" })
+  .validator(z.object({ gameId: z.number().int().positive() }))
+  .handler(async ({ data }) => listRaritiesForGame(data.gameId));
 
 export const refreshCardPricesFn = createServerFn({ method: "POST" })
   .validator(
@@ -140,6 +167,8 @@ export const refreshCardPricesFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => refreshCardPrices(data.cardId, data.force));
 
-export const refreshStalePricesFn = createServerFn({ method: "POST" }).handler(
-  async () => refreshAllStalePrices(),
-);
+export const refreshStalePricesFn = createServerFn({ method: "POST" })
+  .validator(z.object({ gameId: z.number().int().positive().optional() }).optional())
+  .handler(async ({ data }) =>
+    refreshAllStalePrices({ gameId: data?.gameId }),
+  );

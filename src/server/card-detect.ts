@@ -2,7 +2,7 @@ import sharp from "sharp";
 import type { SlotRect } from "~/lib/import-sheet-grid";
 
 const WORK_MAX_DIM = 900;
-const YGO_ASPECT = 86 / 59; // height / width of a standard Yu-Gi-Oh! card
+const DEFAULT_CARD_ASPECT = 86 / 59; // height / width of a standard Yu-Gi-Oh! card
 
 function medianOfSorted(arr: number[]): number {
   if (arr.length === 0) return 0;
@@ -94,6 +94,7 @@ export async function detectPageSlotsWithSharp(
   imgWidth: number,
   imgHeight: number,
   paddingPct = 1.0,
+  cardAspectRatio = DEFAULT_CARD_ASPECT,
 ): Promise<SlotRect[]> {
   const { data, info } = await sharp(rotatedPageBuffer)
     .resize({
@@ -254,10 +255,10 @@ export async function detectPageSlotsWithSharp(
         boxTop = winTop + ySpan.start;
         boxBottom = winTop + ySpan.end;
 
-        // Enforce Yu-Gi-Oh! card aspect ratio centered on detected box if one axis clipped
+        // Enforce card aspect ratio centered on detected box if one axis clipped
         const detW = boxRight - boxLeft;
         const detH = boxBottom - boxTop;
-        const targetW = detH / YGO_ASPECT;
+        const targetW = detH / cardAspectRatio;
         if (detW < targetW * 0.92) {
           const cx = (boxLeft + boxRight) / 2;
           boxLeft = cx - targetW / 2;

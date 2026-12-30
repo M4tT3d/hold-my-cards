@@ -1,5 +1,6 @@
 import axios from "redaxios";
 import { z } from "zod";
+import { getGameAdapter, type GameAdapter } from "./game-adapters";
 
 const DEFAULT_VLM_TIMEOUT_MS = 45_000;
 const DEFAULT_VLM_MAX_ATTEMPTS = 2; // 1 initial + 1 automatic retry
@@ -7,6 +8,7 @@ const DEFAULT_VLM_MODEL = "Qwen3-VL-8B-Instruct";
 
 export const VlmExtractionSchema = z.object({
   name: z.string().nullable(),
+  set_code: z.string().nullable().catch(null),
   set_number: z.string().nullable(),
   language: z.string().min(2).max(5).catch("it"),
   rarity: z.string().nullable(),
@@ -16,19 +18,23 @@ export const VlmExtractionSchema = z.object({
 export type VlmExtractionResult = z.infer<typeof VlmExtractionSchema>;
 
 export interface VlmCardExtractor {
-  extract(frontWebpBuffer: Buffer): Promise<VlmExtractionResult>;
+  extract(
+    frontWebpBuffer: Buffer,
+    adapter?: GameAdapter,
+  ): Promise<VlmExtractionResult>;
 }
 
 const VLM_RESPONSE_FORMAT = {
   type: "json_schema",
   json_schema: {
-    name: "yugioh_card_extraction",
+    name: "card_extraction",
     strict: true,
     schema: {
       type: "object",
       additionalProperties: false,
       properties: {
         name: { type: ["string", "null"] },
+        set_code: { type: ["string", "null"] },
         set_number: { type: ["string", "null"] },
         language: { type: "string" },
         rarity: { type: ["string", "null"] },
@@ -36,6 +42,7 @@ const VLM_RESPONSE_FORMAT = {
       },
       required: [
         "name",
+        "set_code",
         "set_number",
         "language",
         "rarity",
@@ -45,16 +52,6 @@ const VLM_RESPONSE_FORMAT = {
   },
 };
 
-const VLM_PROMPT = [
-  "You are analyzing a cropped front image of a Yu-Gi-Oh! trading card from a binder pocket.",
-  "Extract the card metadata as JSON:",
-  '- "name": exact card title printed at the top, or null if unreadable/empty.',
-  '- "set_number": set code printed below the artwork on the right (e.g. "DR2-IT122", "LOB-EN001"), or null if unreadable.',
-  '- "language": 2-letter lowercase ISO language code inferred from card text and set prefix (e.g. "it", "en", "de", "fr", "es", "pt", "ja", "ko"); default to "it" if unsure.',
-  '- "rarity": visual rarity estimate (e.g. "Common", "Rare", "Super Rare", "Ultra Rare", "Secret Rare"), or null.',
-  '- "is_empty_or_unreadable": true only if the pocket is empty or completely unreadable.',
-].join("\n");
-
 function stripJsonFences(raw: string): string {
   return raw
     .trim()
@@ -62,14 +59,24 @@ function stripJsonFences(raw: string): string {
     .replace(/\s*```$/, "");
 }
 
-export function parseVlmJsonContent(raw: string): VlmExtractionResult {
-  const parsed = JSON.parse(stripJsonFences(raw)) as unknown;
+export function parseVlmJsonContent(
+  raw: string,
+  defaultLanguage = "it",
+): VlmExtractionResult {
+  const parsed = JSON.parse(stripJsonFences(raw)) as Record<string, unknown>;
   const result = VlmExtractionSchema.parse(parsed);
+  const rawLang =
+    typeof parsed?.language === "string"
+      ? parsed.language.trim().toLowerCase().slice(0, 2)
+      : "";
+  const fallbackLang =
+    defaultLanguage.trim().toLowerCase().slice(0, 2) || "it";
   return {
     ...result,
     name: result.name?.trim() || null,
+    set_code: result.set_code?.trim() || null,
     set_number: result.set_number?.trim() || null,
-    language: result.language.trim().toLowerCase().slice(0, 2) || "it",
+    language: rawLang.length >= 2 ? rawLang : fallbackLang,
     rarity: result.rarity?.trim() || null,
   };
 }
@@ -88,7 +95,10 @@ export function createHttpVlmCardExtractor(
   const timeoutMs = options.timeoutMs ?? DEFAULT_VLM_TIMEOUT_MS;
   const maxAttempts = Math.max(1, options.maxAttempts ?? DEFAULT_VLM_MAX_ATTEMPTS);
 
-  const callOnce = async (webpBase64: string): Promise<VlmExtractionResult> => {
+  const callOnce = async (
+    webpBase64: string,
+    adapter: GameAdapter,
+  ): Promise<VlmExtractionResult> => {
     const vlmUrl = options.apiUrl ?? process.env.VLM_API_URL;
     if (!vlmUrl) {
       throw new Error("VLM_API_URL environment variable is not set");
@@ -111,7 +121,7 @@ export function createHttpVlmCardExtractor(
             {
               role: "user",
               content: [
-                { type: "text", text: VLM_PROMPT },
+                { type: "text", text: adapter.vlmPrompt },
                 {
                   type: "image_url",
                   image_url: { url: `data:image/webp;base64,${webpBase64}` },
@@ -130,19 +140,23 @@ export function createHttpVlmCardExtractor(
       if (!content) {
         throw new Error("VLM returned empty message content");
       }
-      return parseVlmJsonContent(content);
+      return parseVlmJsonContent(content, adapter.defaultLanguage);
     } finally {
       clearTimeout(timer);
     }
   };
 
   return {
-    async extract(frontWebpBuffer: Buffer): Promise<VlmExtractionResult> {
+    async extract(
+      frontWebpBuffer: Buffer,
+      adapter?: GameAdapter,
+    ): Promise<VlmExtractionResult> {
+      const effectiveAdapter = adapter ?? getGameAdapter("yugioh");
       const webpBase64 = frontWebpBuffer.toString("base64");
       let lastError: unknown;
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         try {
-          return await callOnce(webpBase64);
+          return await callOnce(webpBase64, effectiveAdapter);
         } catch (err) {
           lastError = err;
         }
@@ -155,11 +169,12 @@ export function createHttpVlmCardExtractor(
 export function createStubVlmCardExtractor(
   handler: (
     frontWebpBuffer: Buffer,
+    adapter?: GameAdapter,
   ) => VlmExtractionResult | Promise<VlmExtractionResult>,
 ): VlmCardExtractor {
   return {
-    async extract(frontWebpBuffer: Buffer) {
-      return handler(frontWebpBuffer);
+    async extract(frontWebpBuffer: Buffer, adapter?: GameAdapter) {
+      return handler(frontWebpBuffer, adapter);
     },
   };
 }

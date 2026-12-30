@@ -1,7 +1,14 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { expectFormData, readOptionalFileBuffer } from "~/lib/api/form-data";
+import { DEFAULT_GAME_ID } from "~/lib/card-constants";
+import { CARD_VARIANTS } from "~/lib/games";
 import { DEFAULT_GRID_CALIBRATION } from "~/lib/import-sheet-grid";
+import {
+  countBlueprintsForGame,
+  listRaritiesForGame,
+  searchBlueprints,
+} from "~/server/blueprints";
 import {
   commitImportBatch,
   createImportBatch,
@@ -28,9 +35,17 @@ const GridCalibrationSchema = z.object({
   flipMode: z.enum(["horizontal", "vertical", "none"]),
 });
 
-export const createImportBatchFn = createServerFn({ method: "POST" }).handler(
-  async () => createImportBatch(),
-);
+export const createImportBatchFn = createServerFn({ method: "POST" })
+  .validator(
+    z
+      .object({
+        gameId: z.number().int().positive().optional(),
+      })
+      .optional(),
+  )
+  .handler(async ({ data }) =>
+    createImportBatch(data?.gameId ?? DEFAULT_GAME_ID),
+  );
 
 export const ingestImportSheetFn = createServerFn({ method: "POST" })
   .validator(expectFormData)
@@ -67,9 +82,35 @@ export const startBatchProcessingFn = createServerFn({ method: "POST" })
   .validator(z.object({ batchId: z.uuid() }))
   .handler(async ({ data }) => enqueueBatchVlmProcessing(data.batchId));
 
-export const listOpenBatchesFn = createServerFn({ method: "GET" }).handler(
-  async () => listOpenImportBatches(),
-);
+export const listOpenBatchesFn = createServerFn({ method: "GET" })
+  .validator(
+    z
+      .object({
+        gameId: z.number().int().positive().optional(),
+      })
+      .optional(),
+  )
+  .handler(async ({ data }) => listOpenImportBatches(data?.gameId));
+
+export const getBlueprintCountForGameFn = createServerFn({ method: "GET" })
+  .validator(z.object({ gameId: z.number().int().positive() }))
+  .handler(async ({ data }) => countBlueprintsForGame(data.gameId));
+
+export const listRaritiesForGameFn = createServerFn({ method: "GET" })
+  .validator(z.object({ gameId: z.number().int().positive() }))
+  .handler(async ({ data }) => listRaritiesForGame(data.gameId));
+
+export const searchBlueprintsFn = createServerFn({ method: "GET" })
+  .validator(
+    z.object({
+      q: z.string(),
+      limit: z.number().int().min(1).max(50).optional(),
+      gameId: z.number().int().positive().optional(),
+    }),
+  )
+  .handler(async ({ data }) =>
+    searchBlueprints(data.q, data.limit ?? 15, data.gameId),
+  );
 
 export const getBatchDetailFn = createServerFn({ method: "GET" })
   .validator(
@@ -99,6 +140,7 @@ export const updateStagedCardFn = createServerFn({ method: "POST" })
       detectedSetNumber: z.string().nullable().optional(),
       detectedRarity: z.string().nullable().optional(),
       detectedLanguage: z.string().nullable().optional(),
+      variant: z.enum(CARD_VARIANTS).optional(),
       condition: z.string().optional(),
       quantity: z.number().int().positive().optional(),
       matchedBlueprintId: z.number().int().positive().nullable().optional(),

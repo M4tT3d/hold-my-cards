@@ -37,18 +37,28 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
+import { useActiveGame } from "~/hooks/use-active-game";
 import { useDebouncedValue } from "~/hooks/use-debounced-value";
 import { getAllCards, refreshStalePricesFn } from "~/lib/api/cards";
 import { formatPriceCents } from "~/lib/card-constants";
+import { isGameSlug, type GameSlug } from "~/lib/games";
 
 const ALL_VALUE = "All";
+type CardsSort = "name" | "quantity" | "value" | "price_desc";
 
 export const Route = createFileRoute("/cards/")({
   validateSearch: (
     search: Record<string, unknown>,
-  ): { q?: string; focus?: string } => ({
+  ): { q?: string; focus?: string; game?: GameSlug; sort?: CardsSort } => ({
     ...(typeof search.q === "string" ? { q: search.q } : {}),
     ...(typeof search.focus === "string" ? { focus: search.focus } : {}),
+    ...(isGameSlug(search.game) ? { game: search.game } : {}),
+    ...(search.sort === "name" ||
+    search.sort === "quantity" ||
+    search.sort === "value" ||
+    search.sort === "price_desc"
+      ? { sort: search.sort }
+      : {}),
   }),
   component: CardsPage,
 });
@@ -90,16 +100,19 @@ function FacetSelect({
 
 function CardsPage() {
   const queryClient = useQueryClient();
-  const { q: routeQuery, focus } = Route.useSearch();
+  const { q: routeQuery, focus, sort: routeSort } = Route.useSearch();
+  const { activeGame, activeGameConfig } = useActiveGame();
+  const activeGameId = activeGameConfig?.ctGameId;
   const searchRef = useRef<HTMLInputElement>(null);
   const [searchInput, setSearchInput] = useState(routeQuery ?? "");
   const debouncedSearch = useDebouncedValue(searchInput, 200).trim();
   const [rarity, setRarity] = useState("");
   const [language, setLanguage] = useState("");
   const [condition, setCondition] = useState("");
-  const [sort, setSort] = useState<"name" | "quantity" | "value">("name");
+  const [sort, setSort] = useState<CardsSort>(routeSort ?? "name");
   const [viewMode, setViewMode] = useState<"grid" | "ledger">("grid");
   const [addOpen, setAddOpen] = useState(false);
+  const prevGameIdRef = useRef<number | undefined>(activeGameId);
 
   useEffect(() => {
     if (routeQuery !== undefined) {
@@ -108,17 +121,41 @@ function CardsPage() {
   }, [routeQuery]);
 
   useEffect(() => {
+    if (routeSort !== undefined) {
+      setSort(routeSort);
+    }
+  }, [routeSort]);
+
+  useEffect(() => {
+    if (prevGameIdRef.current !== activeGameId) {
+      prevGameIdRef.current = activeGameId;
+      setRarity("");
+      setLanguage("");
+      setCondition("");
+    }
+  }, [activeGameId]);
+
+  useEffect(() => {
     if (focus === "search") {
       searchRef.current?.focus();
     }
   }, [focus]);
 
   const cardsQuery = useQuery({
-    queryKey: ["cards", debouncedSearch, rarity, language, condition, sort],
+    queryKey: [
+      "cards",
+      activeGameId ?? "all",
+      debouncedSearch,
+      rarity,
+      language,
+      condition,
+      sort,
+    ],
     queryFn: () =>
       getAllCards({
         data: {
           q: debouncedSearch || undefined,
+          gameId: activeGameId,
           rarity: rarity || undefined,
           language: language || undefined,
           condition: condition || undefined,
@@ -128,7 +165,10 @@ function CardsPage() {
   });
 
   const refreshMutation = useMutation({
-    mutationFn: () => refreshStalePricesFn(),
+    mutationFn: () =>
+      refreshStalePricesFn({
+        data: activeGameId != null ? { gameId: activeGameId } : undefined,
+      }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["cards"] });
     },
@@ -273,10 +313,8 @@ function CardsPage() {
           />
 
           <Select
-            value={sort}
-            onValueChange={(val) =>
-              setSort((val as "name" | "quantity" | "value") ?? "name")
-            }
+            value={sort === "price_desc" ? "value" : sort}
+            onValueChange={(val) => setSort((val as CardsSort) ?? "name")}
           >
             <SelectTrigger
               aria-label="Sort cards"
@@ -368,11 +406,14 @@ function CardsPage() {
       )}
 
       {data && data.cards.length > 0 && viewMode === "grid" && (
-        <CardsGrid cards={data.cards} />
+        <CardsGrid cards={data.cards} showGameBadge={activeGame === "all"} />
       )}
 
       {data && data.cards.length > 0 && viewMode === "ledger" && (
-        <CardsLedger cards={data.cards} />
+        <CardsLedger
+          cards={data.cards}
+          showGameBadge={activeGame === "all"}
+        />
       )}
 
       <Dialog open={addOpen} onOpenChange={setAddOpen}>
@@ -380,7 +421,10 @@ function CardsPage() {
           <DialogHeader>
             <DialogTitle>Add Card</DialogTitle>
           </DialogHeader>
-          <ManualCardForm onSuccess={() => setAddOpen(false)} />
+          <ManualCardForm
+            defaultGameId={activeGameId}
+            onSuccess={() => setAddOpen(false)}
+          />
         </DialogContent>
       </Dialog>
     </main>
