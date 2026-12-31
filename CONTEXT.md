@@ -16,7 +16,7 @@ The logical card concept within a `Game` (e.g. *Blue-Eyes White Dragon*), groupi
 _Avoid_: master card, card group
 
 **CardCopy**:
-An inventory entry for one or more physical copies sharing the same `Blueprint` (or fallback print metadata), `condition`, and `language`, tracked via `quantity` and an optional representative front/back scan pair.
+An inventory entry for one or more physical copies sharing the same `Blueprint` (or fallback print metadata), `condition`, `language`, and `variant` (e.g. `standard`, `foil`, `reverse_holo`, `first_edition`), tracked via `quantity` and an optional representative front/back scan pair.
 _Avoid_: copy, stack, item, product
 
 **Binder**:
@@ -36,7 +36,7 @@ A front/back scan pair of a physical 9-pocket page uploaded during an `ImportBat
 _Avoid_: binder page, sheet, scan, grid
 
 **ImportBatch**:
-A single batch ingestion job tracking uploaded `ImportSheet` scans from processing through staging review to final commit.
+A single batch ingestion job within a `Game` tracking uploaded `ImportSheet` scans from processing through staging review to final commit.
 _Avoid_: upload job, import run
 
 **StagedCard**:

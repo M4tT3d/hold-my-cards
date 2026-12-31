@@ -28,12 +28,22 @@ cd hold-my-cards
 cp .env.example .env
 ```
 
+Generate the required **Garage v2** secrets and S3 keys (Garage does not auto-generate them on first boot; `garage-init` imports the keys you configure in `.env`):
+
+```sh
+# Print valid values to paste into .env
+echo "GARAGE_RPC_SECRET=$(openssl rand -hex 32)"
+echo "GARAGE_ADMIN_TOKEN=$(openssl rand -hex 32)"
+echo "S3_ACCESS_KEY=GK$(openssl rand -hex 12)"
+echo "S3_SECRET_KEY=$(openssl rand -hex 32)"
+```
+
 Key optional variables in `.env`:
 - `APP_PORT` — host port for the web UI (default `3000`)
 - `CARDTRADER_TOKEN` — CardTrader API v2 JWT token for catalog sync and pricing
 - `VLM_API_URL` — OpenAI-compatible VLM endpoint for automated 3×3 binder scan extraction
 
-*(Change the default database and Garage secrets in `.env` before exposing the app outside `localhost`.)*
+*(Also change `POSTGRES_PASSWORD` in `.env` before exposing the app outside `localhost`.)*
 
 ### 2. Start everything
 
@@ -42,6 +52,15 @@ docker compose up -d --build
 ```
 
 Open **`http://localhost:3000`** (`/` redirects to `/binders`).
+
+#### Deploying with Portainer
+
+Because [docker-compose.yml](docker-compose.yml) builds from the local `Dockerfile` and mounts `./docker/garage/garage.toml`, deploy it as a **Git Repository** stack rather than pasting into the Web editor:
+
+1. Prepare a `.env` file locally (using `.env.example` and the generated Garage keys above).
+2. In Portainer, go to **Stacks → Add stack → Repository**, point it to this Git repository, and keep `docker-compose.yml` as the Compose path.
+3. Under **Environment variables**, click **Load variables from .env file** (or add `GARAGE_RPC_SECRET`, `GARAGE_ADMIN_TOKEN`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, and any optional overrides manually).
+4. Click **Deploy the stack**.
 
 ### 3. Sync the CardTrader catalog (optional, recommended)
 

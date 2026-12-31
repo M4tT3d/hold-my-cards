@@ -21,6 +21,17 @@ if (!ADMIN_TOKEN) throw new Error("GARAGE_ADMIN_TOKEN must be set");
 if (!ACCESS_KEY) throw new Error("S3_ACCESS_KEY must be set");
 if (!SECRET_KEY) throw new Error("S3_SECRET_KEY must be set");
 
+if (!/^GK[0-9a-fA-F]{24}$/.test(ACCESS_KEY)) {
+  throw new Error(
+    `Invalid S3_ACCESS_KEY format: expected 'GK' followed by 24 hex chars (e.g. GK$(openssl rand -hex 12)).`,
+  );
+}
+if (!/^[0-9a-fA-F]{64}$/.test(SECRET_KEY)) {
+  throw new Error(
+    `Invalid S3_SECRET_KEY format: expected 64 hex chars (e.g. openssl rand -hex 32).`,
+  );
+}
+
 async function api(path, options = {}) {
   const res = await fetch(`${ADMIN_URL}${path}`, {
     ...options,
