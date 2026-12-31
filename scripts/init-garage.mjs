@@ -3,10 +3,9 @@
 // Idempotent Garage v2 bootstrap script run inside Docker Compose (garage-init).
 // Uses Garage's Admin API v2 over HTTP so it works without mounting docker.sock.
 
-const ADMIN_URL = (process.env.GARAGE_ADMIN_URL ?? "http://garage:3903").replace(
-  /\/+$/,
-  "",
-);
+const ADMIN_URL = (
+  process.env.GARAGE_ADMIN_URL ?? "http://garage:3903"
+).replace(/\/+$/, "");
 const ADMIN_TOKEN = process.env.GARAGE_ADMIN_TOKEN;
 const ACCESS_KEY = process.env.S3_ACCESS_KEY;
 const SECRET_KEY = process.env.S3_SECRET_KEY;
@@ -21,9 +20,9 @@ if (!ADMIN_TOKEN) throw new Error("GARAGE_ADMIN_TOKEN must be set");
 if (!ACCESS_KEY) throw new Error("S3_ACCESS_KEY must be set");
 if (!SECRET_KEY) throw new Error("S3_SECRET_KEY must be set");
 
-if (!/^GK[0-9a-fA-F]{24}$/.test(ACCESS_KEY)) {
+if (!/^GK[0-9a-fA-F]{32}$/.test(ACCESS_KEY)) {
   throw new Error(
-    `Invalid S3_ACCESS_KEY format: expected 'GK' followed by 24 hex chars (e.g. GK$(openssl rand -hex 12)).`,
+    `Invalid S3_ACCESS_KEY format: expected 'GK' followed by 32 hex chars (e.g. GK$(openssl rand -hex 16)).`,
   );
 }
 if (!/^[0-9a-fA-F]{64}$/.test(SECRET_KEY)) {
